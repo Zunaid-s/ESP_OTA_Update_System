@@ -23,6 +23,19 @@ import java.util.UUID;
 @AllArgsConstructor
 @Builder
 public class Device {
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof Device)) return false;
+        Device device = (Device) o;
+        return id != null && id.equals(device.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
+    }
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -44,7 +57,8 @@ public class Device {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
-    private DeviceStatus status;
+    @Builder.Default
+    private DeviceStatus status = DeviceStatus.PAIRED;
 
     private LocalDateTime lastSeenAt;
 

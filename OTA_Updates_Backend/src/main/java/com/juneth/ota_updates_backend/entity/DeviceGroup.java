@@ -26,6 +26,19 @@ public class DeviceGroup {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof DeviceGroup)) return false;
+        DeviceGroup that = (DeviceGroup) o;
+        return id != null && id.equals(that.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
+    }
+
     @Column(nullable = false, unique = true)
     private String name;
 

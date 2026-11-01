@@ -1,6 +1,7 @@
 package com.juneth.ota_updates_backend.mapper;
 
 import com.juneth.ota_updates_backend.dto.request.CreateDeviceRequest;
+import com.juneth.ota_updates_backend.dto.request.UpdateDeviceRequest;
 import com.juneth.ota_updates_backend.dto.response.DeviceGroupSummaryResponse;
 import com.juneth.ota_updates_backend.dto.response.DeviceResponse;
 import com.juneth.ota_updates_backend.entity.ChipType;
@@ -32,6 +33,18 @@ public class DeviceMapper {
                 .status(DeviceStatus.PAIRED)
                 .deviceGroups(groups != null ? groups : Collections.emptySet())
                 .build();
+    }
+
+    public void updateEntity(Device device, UpdateDeviceRequest request) {
+        if (device == null || request == null) {
+            return;
+        }
+        if (request.name() != null && !request.name().isBlank()) {
+            device.setName(request.name());
+        }
+        if (request.status() != null) {
+            device.setStatus(request.status());
+        }
     }
 
     public DeviceResponse toResponse(Device device) {

@@ -358,6 +358,19 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `updateGroup(UUID, UpdateDeviceGroupRequest)`: Updates name and/or description with uniqueness check; returns updated `DeviceGroupResponse`.
   - `deleteGroup(UUID)`: **Safety check** — prevents deletion if the group has any `PENDING` or `IN_PROGRESS` update assignments. Before deletion, dissociates the group from all member devices (clears the Many-to-Many join table `device_group_memberships`) to maintain referential integrity.
 
+### `DeviceService.java`
+- **Purpose:** Core business service handling the lifecycle, credentials, and group memberships of ESP32 devices.
+- **Key Responsibilities:**
+  - `createDevice(CreateDeviceRequest)`: Validates MAC address uniqueness (case-insensitive), verifies the associated `ChipType` exists, generates a secure unique API key, associates initial group IDs (if supplied), and sets initial status to `PAIRED`.
+  - `getAllDevices()`: Retrieves all registered devices mapped to `DeviceResponse` with nested group summaries.
+  - `getDeviceById(UUID)`: Retrieves device by UUID or throws `ResourceNotFoundException` (404).
+  - `getDeviceByMacAddress(String)`: Case-insensitive MAC address lookup for device recognition.
+  - `getDeviceByApiKey(String)`: Secure authentication lookup for device communication.
+  - `updateDevice(UUID, UpdateDeviceRequest)`: Updates device name and/or status.
+  - `addToGroup(UUID deviceId, UUID groupId)`: Associates a device with a group in the `device_group_memberships` join table (blocks with 400 if already a member).
+  - `removeFromGroup(UUID deviceId, UUID groupId)`: Removes a device from a group (blocks with 400 if not a member).
+  - `deleteDevice(UUID)`: **Safety check** — prevents deletion if the device has any active (`PENDING` or `IN_PROGRESS`) update assignments.
+
 ---
 
 ## 12. REST Controllers (`controller`)
@@ -382,6 +395,19 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `GET /api/device-groups/{id}/devices` — Lists all devices belonging to the group (200 OK). Returns empty array if no members.
   - `PUT /api/device-groups/{id}` — Updates group name and/or description (200 OK). Validates uniqueness on rename (409 Conflict).
   - `DELETE /api/device-groups/{id}` — Deletes the group (204 No Content). Blocks with 400 Bad Request if active (PENDING/IN_PROGRESS) update assignments exist. Cascades device dissociation before deletion.
+
+### `DeviceController.java`
+- **Base Path:** `/api/devices`
+- **Endpoints:**
+  - `POST /api/devices` — Registers a new ESP32 device with auto-generated API key and optional initial groups (201 Created).
+  - `GET /api/devices` — Lists all registered devices with their chip types, statuses, and groups (200 OK).
+  - `GET /api/devices/{id}` — Fetches device by UUID (200 OK) or 404 Not Found.
+  - `GET /api/devices/by-mac/{macAddress}` — Looks up device by MAC address (200 OK).
+  - `GET /api/devices/by-api-key/{apiKey}` — Looks up device by API key for authentication (200 OK).
+  - `PUT /api/devices/{id}` — Updates device name and/or status (200 OK).
+  - `POST /api/devices/{deviceId}/groups/{groupId}` — Enrolls device into a group (200 OK).
+  - `DELETE /api/devices/{deviceId}/groups/{groupId}` — Removes device from a group (200 OK).
+  - `DELETE /api/devices/{id}` — Deletes device safely (204 No Content). Blocks with 400 Bad Request if active update assignments exist.
 
 ---
 
