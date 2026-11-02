@@ -371,6 +371,27 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `removeFromGroup(UUID deviceId, UUID groupId)`: Removes a device from a group (blocks with 400 if not a member).
   - `deleteDevice(UUID)`: **Safety check** — prevents deletion if the device has any active (`PENDING` or `IN_PROGRESS`) update assignments.
 
+### `FirmwareStorageService.java`
+- **Purpose:** Physical binary file storage management on the local filesystem.
+- **Key Responsibilities:**
+  - `init()`: Ensures the target storage folder exists at application startup.
+  - `store(MultipartFile, String)`: Saves incoming file streams safely, guarding against directory traversal.
+  - `calculateSha256(MultipartFile)`: Computes a streaming 64-character SHA-256 hexadecimal hash.
+  - `load(String)` / `loadAsResource(String)`: Resolves and provides `Resource` handles for streaming firmware to devices.
+  - `delete(String)`: Cleans up physical binary files.
+
+### `FirmwareService.java`
+- **Purpose:** Coordinates firmware binary upload validation, storage, and persistence.
+- **Key Responsibilities:**
+  - `uploadFirmware(MultipartFile, UploadFirmwareMetadataRequest)`:
+    - Rejects empty binaries or non-`.bin` file extensions.
+    - **Enforces mandatory digital signature** (blocks unsigned firmware).
+    - Validates associated `ChipType` existence.
+    - Enforces version uniqueness for each chip type (409 Conflict if duplicate version uploaded for the same chip type).
+    - Delegates streaming SHA-256 calculation and file saving to `FirmwareStorageService`.
+    - Persists `FirmwareImage` record with checksum, file size, signature, and stored path.
+  - `getFirmwareById(UUID)`: Retrieves firmware metadata by ID or throws `ResourceNotFoundException` (404).
+
 ---
 
 ## 12. REST Controllers (`controller`)
@@ -408,6 +429,12 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `POST /api/devices/{deviceId}/groups/{groupId}` — Enrolls device into a group (200 OK).
   - `DELETE /api/devices/{deviceId}/groups/{groupId}` — Removes device from a group (200 OK).
   - `DELETE /api/devices/{id}` — Deletes device safely (204 No Content). Blocks with 400 Bad Request if active update assignments exist.
+
+### `FirmwareController.java`
+- **Base Path:** `/api/firmware`
+- **Endpoints:**
+  - `POST /api/firmware/upload` (consumes `multipart/form-data`) — Uploads a firmware binary (`.bin`) along with metadata and mandatory signature (201 Created). Supports both `@RequestPart("metadata")` JSON parts and standard form-data parameters.
+  - `GET /api/firmware/{id}` — Fetches metadata for an uploaded firmware image by UUID (200 OK) or 404 Not Found.
 
 ---
 

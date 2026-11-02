@@ -24,6 +24,19 @@ public class FirmwareImage {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof FirmwareImage)) return false;
+        FirmwareImage that = (FirmwareImage) o;
+        return id != null && id.equals(that.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
+    }
+
     @Column(nullable = false)
     private String version;
 
