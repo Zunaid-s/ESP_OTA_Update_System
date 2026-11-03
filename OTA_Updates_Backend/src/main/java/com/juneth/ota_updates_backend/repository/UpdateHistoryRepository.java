@@ -18,4 +18,6 @@ public interface UpdateHistoryRepository extends JpaRepository<UpdateHistory, UU
     List<UpdateHistory> findByDeviceIdAndStatus(UUID deviceId, UpdateHistoryStatus status);
 
     Optional<UpdateHistory> findFirstByDeviceIdOrderByCreatedAtDesc(UUID deviceId);
+
+    boolean existsByFirmwareImageId(UUID firmwareImageId);
 }

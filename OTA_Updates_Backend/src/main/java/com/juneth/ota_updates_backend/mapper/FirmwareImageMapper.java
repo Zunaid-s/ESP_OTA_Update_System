@@ -1,5 +1,6 @@
 package com.juneth.ota_updates_backend.mapper;
 
+import com.juneth.ota_updates_backend.dto.request.UpdateFirmwareRequest;
 import com.juneth.ota_updates_backend.dto.request.UploadFirmwareMetadataRequest;
 import com.juneth.ota_updates_backend.dto.response.FirmwareImageResponse;
 import com.juneth.ota_updates_backend.entity.ChipType;
@@ -31,6 +32,18 @@ public class FirmwareImageMapper {
                 .isGeneric(request.isGeneric() != null ? request.isGeneric() : false)
                 .description(request.description())
                 .build();
+    }
+
+    public void updateEntity(FirmwareImage image, UpdateFirmwareRequest request) {
+        if (image == null || request == null) {
+            return;
+        }
+        if (request.isGeneric() != null) {
+            image.setIsGeneric(request.isGeneric());
+        }
+        if (request.description() != null) {
+            image.setDescription(request.description());
+        }
     }
 
     public FirmwareImageResponse toResponse(FirmwareImage image) {

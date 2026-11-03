@@ -1,21 +1,29 @@
 package com.juneth.ota_updates_backend.service;
 
+import com.juneth.ota_updates_backend.dto.request.UpdateFirmwareRequest;
 import com.juneth.ota_updates_backend.dto.request.UploadFirmwareMetadataRequest;
 import com.juneth.ota_updates_backend.dto.response.FirmwareImageResponse;
 import com.juneth.ota_updates_backend.entity.ChipType;
 import com.juneth.ota_updates_backend.entity.FirmwareImage;
+import com.juneth.ota_updates_backend.enums.UpdateAssignmentStatus;
 import com.juneth.ota_updates_backend.exception.DuplicateResourceException;
 import com.juneth.ota_updates_backend.exception.InvalidOperationException;
 import com.juneth.ota_updates_backend.exception.ResourceNotFoundException;
 import com.juneth.ota_updates_backend.mapper.FirmwareImageMapper;
 import com.juneth.ota_updates_backend.repository.ChipTypeRepository;
 import com.juneth.ota_updates_backend.repository.FirmwareImageRepository;
+import com.juneth.ota_updates_backend.repository.UpdateAssignmentRepository;
+import com.juneth.ota_updates_backend.repository.UpdateHistoryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -26,6 +34,8 @@ public class FirmwareService {
     private final FirmwareStorageService firmwareStorageService;
     private final FirmwareImageRepository firmwareImageRepository;
     private final ChipTypeRepository chipTypeRepository;
+    private final UpdateAssignmentRepository updateAssignmentRepository;
+    private final UpdateHistoryRepository updateHistoryRepository;
     private final FirmwareImageMapper firmwareImageMapper;
 
     @Transactional
@@ -92,9 +102,84 @@ public class FirmwareService {
     }
 
     @Transactional(readOnly = true)
+    public List<FirmwareImageResponse> getAllFirmware() {
+        return firmwareImageRepository.findAll().stream()
+                .map(firmwareImageMapper::toResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public FirmwareImageResponse getFirmwareById(UUID id) {
         return firmwareImageRepository.findById(id)
                 .map(firmwareImageMapper::toResponse)
                 .orElseThrow(() -> new ResourceNotFoundException("FirmwareImage", id));
+    }
+
+    @Transactional(readOnly = true)
+    public List<FirmwareImageResponse> getFirmwareByChipTypeId(UUID chipTypeId) {
+        if (!chipTypeRepository.existsById(chipTypeId)) {
+            throw new ResourceNotFoundException("ChipType", chipTypeId);
+        }
+        return firmwareImageRepository.findByChipTypeId(chipTypeId).stream()
+                .map(firmwareImageMapper::toResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<FirmwareImageResponse> getFirmwareByVersion(String version) {
+        return firmwareImageRepository.findByVersion(version).stream()
+                .map(firmwareImageMapper::toResponse)
+                .toList();
+    }
+
+    @Transactional
+    public FirmwareImageResponse updateFirmware(UUID id, UpdateFirmwareRequest request) {
+        log.info("Updating firmware image ID: {}", id);
+        FirmwareImage firmwareImage = firmwareImageRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("FirmwareImage", id));
+
+        firmwareImageMapper.updateEntity(firmwareImage, request);
+        FirmwareImage updated = firmwareImageRepository.save(firmwareImage);
+        log.info("Updated firmware image ID: {}", id);
+        return firmwareImageMapper.toResponse(updated);
+    }
+
+    @Transactional
+    public void deleteFirmware(UUID id) {
+        log.info("Deleting firmware image ID: {}", id);
+        FirmwareImage firmwareImage = firmwareImageRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("FirmwareImage", id));
+
+        // 1. Safety check for active update assignments
+        boolean hasPending = updateAssignmentRepository.existsByFirmwareImageIdAndStatus(id, UpdateAssignmentStatus.PENDING);
+        boolean hasInProgress = updateAssignmentRepository.existsByFirmwareImageIdAndStatus(id, UpdateAssignmentStatus.IN_PROGRESS);
+
+        if (hasPending || hasInProgress) {
+            throw new InvalidOperationException("Cannot delete firmware image because it has active update assignments");
+        }
+
+        // 2. Safety check for existing assignments or history records
+        if (updateAssignmentRepository.existsByFirmwareImageId(id)) {
+            throw new InvalidOperationException("Cannot delete firmware image because it is referenced by update assignments");
+        }
+
+        if (updateHistoryRepository.existsByFirmwareImageId(id)) {
+            throw new InvalidOperationException("Cannot delete firmware image because it is referenced in update history");
+        }
+
+        // 3. Remove physical file from filesystem if present
+        if (firmwareImage.getFilePath() != null) {
+            try {
+                Path filePath = Path.of(firmwareImage.getFilePath());
+                Files.deleteIfExists(filePath);
+                log.info("Deleted physical binary file at: {}", filePath);
+            } catch (IOException e) {
+                log.warn("Failed to delete physical file: {}", firmwareImage.getFilePath(), e);
+            }
+        }
+
+        // 4. Delete entity from database
+        firmwareImageRepository.delete(firmwareImage);
+        log.info("Deleted firmware image record ID: {}", id);
     }
 }

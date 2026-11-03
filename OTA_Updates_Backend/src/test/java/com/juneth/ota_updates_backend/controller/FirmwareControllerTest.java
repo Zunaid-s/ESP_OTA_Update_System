@@ -1,5 +1,6 @@
 package com.juneth.ota_updates_backend.controller;
 
+import com.juneth.ota_updates_backend.dto.request.UpdateFirmwareRequest;
 import com.juneth.ota_updates_backend.dto.request.UploadFirmwareMetadataRequest;
 import com.juneth.ota_updates_backend.entity.ChipType;
 import com.juneth.ota_updates_backend.entity.FirmwareImage;
@@ -323,6 +324,188 @@ class FirmwareControllerTest {
 
         mockMvc.perform(get("/api/firmware/{id}", nonExistentId)
                         .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status", is(404)))
+                .andExpect(jsonPath("$.message", containsString(nonExistentId.toString())));
+    }
+
+    @Test
+    @DisplayName("GET /api/firmware should return list of all uploaded firmware images")
+    void shouldGetAllFirmware() throws Exception {
+        ChipType chipType = chipTypeRepository.findByName("ESP32-s3").orElseThrow();
+        String version = "v4.0.0-" + UUID.randomUUID().toString().substring(0, 8);
+
+        MockMultipartFile binFile = new MockMultipartFile(
+                "file",
+                "list-test.bin",
+                "application/octet-stream",
+                DUMMY_FIRMWARE_BYTES
+        );
+
+        mockMvc.perform(multipart("/api/firmware/upload")
+                        .file(binFile)
+                        .param("version", version)
+                        .param("chipTypeId", chipType.getId().toString())
+                        .param("signature", "SIG_LIST_TEST"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/firmware")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", isA(java.util.List.class)))
+                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))));
+    }
+
+    @Test
+    @DisplayName("GET /api/firmware/by-chip-type/{chipTypeId} should return firmware filtered by chip type")
+    void shouldGetFirmwareByChipTypeId() throws Exception {
+        ChipType chipType = chipTypeRepository.findByName("ESP32-C3").orElseThrow();
+        String version = "v4.1.0-" + UUID.randomUUID().toString().substring(0, 8);
+
+        MockMultipartFile binFile = new MockMultipartFile(
+                "file",
+                "c3-filter-test.bin",
+                "application/octet-stream",
+                DUMMY_FIRMWARE_BYTES
+        );
+
+        mockMvc.perform(multipart("/api/firmware/upload")
+                        .file(binFile)
+                        .param("version", version)
+                        .param("chipTypeId", chipType.getId().toString())
+                        .param("signature", "SIG_C3_FILTER"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/firmware/by-chip-type/{chipTypeId}", chipType.getId())
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))))
+                .andExpect(jsonPath("$[*].chipTypeName", everyItem(is("ESP32-C3"))));
+    }
+
+    @Test
+    @DisplayName("GET /api/firmware/by-chip-type/{chipTypeId} should return 404 for non-existent chip type")
+    void shouldReturn404WhenGetFirmwareByNonExistentChipType() throws Exception {
+        UUID nonExistentChipTypeId = UUID.randomUUID();
+
+        mockMvc.perform(get("/api/firmware/by-chip-type/{chipTypeId}", nonExistentChipTypeId)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status", is(404)))
+                .andExpect(jsonPath("$.message", containsString(nonExistentChipTypeId.toString())));
+    }
+
+    @Test
+    @DisplayName("GET /api/firmware/by-version/{version} should return firmware with matching version")
+    void shouldGetFirmwareByVersion() throws Exception {
+        ChipType chipType = chipTypeRepository.findByName("ESP32-S3-SuperMini").orElseThrow();
+        String uniqueVersion = "v9.9.9-" + UUID.randomUUID().toString().substring(0, 8);
+
+        MockMultipartFile binFile = new MockMultipartFile(
+                "file",
+                "version-filter-test.bin",
+                "application/octet-stream",
+                DUMMY_FIRMWARE_BYTES
+        );
+
+        mockMvc.perform(multipart("/api/firmware/upload")
+                        .file(binFile)
+                        .param("version", uniqueVersion)
+                        .param("chipTypeId", chipType.getId().toString())
+                        .param("signature", "SIG_VER_TEST"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/firmware/by-version/{version}", uniqueVersion)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].version", is(uniqueVersion)));
+    }
+
+    @Test
+    @DisplayName("PUT /api/firmware/{id} should update firmware metadata")
+    void shouldUpdateFirmwareMetadata() throws Exception {
+        ChipType chipType = chipTypeRepository.findByName("NodeMCU-32S").orElseThrow();
+        String version = "v6.0.0-" + UUID.randomUUID().toString().substring(0, 8);
+
+        MockMultipartFile binFile = new MockMultipartFile(
+                "file",
+                "update-meta-test.bin",
+                "application/octet-stream",
+                DUMMY_FIRMWARE_BYTES
+        );
+
+        String responseStr = mockMvc.perform(multipart("/api/firmware/upload")
+                        .file(binFile)
+                        .param("version", version)
+                        .param("chipTypeId", chipType.getId().toString())
+                        .param("signature", "SIG_ORIGINAL")
+                        .param("isGeneric", "false")
+                        .param("description", "Original description"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        String id = objectMapper.readTree(responseStr).get("id").asString();
+
+        UpdateFirmwareRequest updateRequest = UpdateFirmwareRequest.builder()
+                .isGeneric(true)
+                .description("Updated production description")
+                .build();
+
+        mockMvc.perform(put("/api/firmware/{id}", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(updateRequest)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id", is(id)))
+                .andExpect(jsonPath("$.isGeneric", is(true)))
+                .andExpect(jsonPath("$.description", is("Updated production description")));
+
+        FirmwareImage reloaded = firmwareImageRepository.findById(UUID.fromString(id)).orElseThrow();
+        assertThat(reloaded.getIsGeneric()).isTrue();
+        assertThat(reloaded.getDescription()).isEqualTo("Updated production description");
+    }
+
+    @Test
+    @DisplayName("DELETE /api/firmware/{id} should delete firmware record and file on disk")
+    void shouldDeleteFirmwareSuccessfully() throws Exception {
+        ChipType chipType = chipTypeRepository.findByName("NodeMCU-32S").orElseThrow();
+        String version = "v7.0.0-" + UUID.randomUUID().toString().substring(0, 8);
+
+        MockMultipartFile binFile = new MockMultipartFile(
+                "file",
+                "delete-test.bin",
+                "application/octet-stream",
+                "DELETE_ME_BINARY_DATA".getBytes()
+        );
+
+        String responseStr = mockMvc.perform(multipart("/api/firmware/upload")
+                        .file(binFile)
+                        .param("version", version)
+                        .param("chipTypeId", chipType.getId().toString())
+                        .param("signature", "SIG_DELETE_TEST"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        String id = objectMapper.readTree(responseStr).get("id").asString();
+        UUID firmwareId = UUID.fromString(id);
+
+        FirmwareImage saved = firmwareImageRepository.findById(firmwareId).orElseThrow();
+        Path filePath = Path.of(saved.getFilePath());
+        assertThat(Files.exists(filePath)).isTrue();
+
+        mockMvc.perform(delete("/api/firmware/{id}", id))
+                .andExpect(status().isNoContent());
+
+        assertThat(firmwareImageRepository.findById(firmwareId)).isEmpty();
+        assertThat(Files.exists(filePath)).isFalse();
+    }
+
+    @Test
+    @DisplayName("DELETE /api/firmware/{id} should return 404 when not found")
+    void shouldReturn404WhenDeletingNonExistentFirmware() throws Exception {
+        UUID nonExistentId = UUID.randomUUID();
+
+        mockMvc.perform(delete("/api/firmware/{id}", nonExistentId))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status", is(404)))
                 .andExpect(jsonPath("$.message", containsString(nonExistentId.toString())));

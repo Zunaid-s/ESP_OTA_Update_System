@@ -23,6 +23,10 @@ public interface UpdateAssignmentRepository extends JpaRepository<UpdateAssignme
 
     List<UpdateAssignment> findByFirmwareImageId(UUID firmwareImageId);
 
+    boolean existsByFirmwareImageId(UUID firmwareImageId);
+
+    boolean existsByFirmwareImageIdAndStatus(UUID firmwareImageId, UpdateAssignmentStatus status);
+
     Optional<UpdateAssignment> findFirstByDeviceIdAndStatusOrderByCreatedAtDesc(UUID deviceId, UpdateAssignmentStatus status);
 
     Optional<UpdateAssignment> findFirstByDeviceGroupIdAndStatusOrderByCreatedAtDesc(UUID groupId, UpdateAssignmentStatus status);
