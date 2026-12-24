@@ -230,7 +230,7 @@ Immutable Java records encapsulating incoming JSON payloads with Jakarta Bean Va
 | `AssignDeviceGroupsRequest` | Assign/replace groups for a device | `@NotNull` Set of group UUIDs |
 | `UploadFirmwareMetadataRequest`| Upload binary metadata | `@NotBlank` version, `@NotNull` chipTypeId, **`@NotBlank` signature** |
 | `UpdateFirmwareRequest` | Update mutable firmware metadata | Max 1000 chars description, boolean `isGeneric` |
-| `CreateUpdateAssignmentRequest`| Schedule an update | `@NotNull` firmwareId; `@AssertTrue` ensuring either deviceId or groupId is specified (not both) |
+| `CreateUpdateAssignmentRequest`| Schedule an update | `@NotNull` firmwareId; `@AssertTrue` ensuring either deviceId or groupId is specified (not both); XOR validation ensures mutually exclusive targeting |
 | `RecordUpdateProgressRequest` | ESP32 update progress report | `@NotNull` deviceId, firmwareImageId, status |
 | `NodeStatusReport` | Heartbeat & telemetry from node | MAC address, firmware version, status, freeHeap, RSSI |
 
@@ -250,6 +250,7 @@ Immutable Java records carrying formatted data to API consumers, CLI, or WebSock
 | `FirmwareImageResponse` | Metadata for uploaded firmware | `id`, `version`, `chipTypeName`, `fileName`, `fileSize`, `checksum`, `signature`, `isGeneric`, `description` (safe: no local file paths) |
 | `UpdateAssignmentResponse` | Target assignment status | `id`, target device/group names, `firmwareVersion`, `chipTypeName`, `status`, timestamps |
 | `UpdateHistoryResponse` | Individual update audit entry | `id`, device name, version transition (`previousVersion` → `newVersion`), `status`, `errorMessage`, durations |
+| `ErrorResponse` | Standardized API error response | `timestamp`, `status`, `error`, `message`, `path`, `validationErrors` (field-level validation failures) |
 
 ---
 
@@ -414,6 +415,29 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
 8. **Validate firmware size against chip type flash size** ← **ADDED IN STAGE 10**
 9. Calculate SHA-256 checksum
 
+### `UpdateAssignmentService.java`
+- **Purpose:** Business logic coordinator for creating and managing update assignments targeting individual devices or device groups.
+- **Key Responsibilities:**
+  - `createAssignment(CreateUpdateAssignmentRequest)`: Creates a new `UpdateAssignment` after comprehensive validation:
+    - **Validates required fields and mutually exclusive target**: Ensures `firmwareImageId` is provided and exactly one of `deviceId` or `groupId` is specified (XOR validation via `@AssertTrue` in `CreateUpdateAssignmentRequest`).
+    - **Validates firmware image exists** and resolves its chip type.
+    - **Validates chip type compatibility**: When targeting a device, ensures the device's chip type matches the firmware's chip type (400 Bad Request if mismatch).
+    - **Checks for active assignments**: Prevents creating new `PENDING` or `IN_PROGRESS` assignments if the target device/group already has an active assignment (400 Bad Request).
+    - **Creates the `UpdateAssignment` entity** via mapper with default `PENDING` status.
+    - **Persists and returns** the `UpdateAssignmentResponse` DTO.
+  - `getAllAssignments()`: Returns all update assignments mapped to `UpdateAssignmentResponse` DTOs.
+  - `getById(UUID)`: Retrieves a single assignment by UUID or throws `ResourceNotFoundException` (404).
+
+**Method: `createAssignment(CreateUpdateAssignmentRequest)`**
+1. Validate `firmwareImageId` is not null (400 if missing)
+2. Validate XOR target: exactly one of `deviceId` or `groupId` must be provided (400 if invalid)
+3. Fetch `FirmwareImage` by ID or throw 404
+4. If `deviceId` target: fetch device, verify chip type compatibility, check for existing PENDING and IN_PROGRESS assignments
+5. If `groupId` target: fetch group, check for existing PENDING and IN_PROGRESS assignments
+6. Build assignment entity via mapper
+7. Persist via repository save()
+8. Return DTO response
+
 ---
 
 ## 12. REST Controllers (`controller`)
@@ -462,6 +486,13 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `GET /api/firmware/by-version/{version}` — Finds firmware images matching a given version (200 OK).
   - `PUT /api/firmware/{id}` — Updates firmware mutable metadata such as description and generic flag (200 OK).
   - `DELETE /api/firmware/{id}` — Deletes firmware record and removes binary file from disk (204 No Content). Blocks with 400 Bad Request if referenced in active assignments or history.
+
+### `UpdateAssignmentController.java`
+- **Base Path:** `/api/update-assignments`
+- **Endpoints:**
+  - `POST /api/update-assignments` — Creates a new update assignment for an individual device or device group (201 Created). Validates XOR target (`deviceId` XOR `groupId` via `@AssertTrue` in `CreateUpdateAssignmentRequest`), chip type compatibility between device and firmware, and blocks creation if the target device/group already has a `PENDING` or `IN_PROGRESS` assignment. Returns 400 Bad Request for validation failures (both/neither target specified, chip type mismatch). Returns `UpdateAssignmentResponse` with target device/group name, firmware version, and assignment status.
+  - `GET /api/update-assignments` — Lists all update assignments (200 OK).
+  - `GET /api/update-assignments/{id}` — Retrieves a specific assignment by UUID (200 OK) or 404 Not Found. Returns `UpdateAssignmentResponse` with target device/group names, firmware version, chip type name, and status.
 
 ---
 

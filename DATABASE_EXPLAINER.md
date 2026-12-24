@@ -20,14 +20,14 @@ This document provides a comprehensive architectural breakdown of the PostgreSQL
          │ 1                       │    created_at             │                        │
          │                         │    updated_at             │                        │
          ▼ *                       └───────────┬───────────────┘                        │
-┌──────────────────┐                               │                                        │
-│  FirmwareImages  │                               │ 1                                      │
-├──────────────────┤                               │                                        │
-│ PK id            │                               ▼ *                                      │
-│    version       │               ┌───────────────────────────┐                            │
-│    file_name     │               │ device_group_memberships  │                            │
-│    file_path     │               ├───────────────────────────┤                            │
-│    file_size     │               │ PK,FK device_id           │ * ─────────────────────────┘
+┌──────────────────┐                           │                                        │
+│  FirmwareImages  │                           │ 1                                      │
+├──────────────────┤                           │                                        │
+│ PK id            │                           ▼ *                                      │
+│    version       │               ┌───────────────────────────┐                        │
+│    file_name     │               │ device_group_memberships  │                        │
+│    file_path     │               ├───────────────────────────┤                        │
+│    file_size     │               │ PK,FK device_id           │ * ─────────────────────┘
 │    checksum      │               │ PK,FK group_id            │
 │    signature (*) │               └───────────┬───────────────┘
 │    is_generic    │                           │
