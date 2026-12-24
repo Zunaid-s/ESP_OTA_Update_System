@@ -77,7 +77,17 @@ public class FirmwareService {
             throw new DuplicateResourceException("FirmwareImage", "version", request.version().trim());
         }
 
-        // 8. Calculate SHA-256 checksum
+        // 8. Validate firmware size against chip type flash size
+        long fileSize = file.getSize();
+        long maxFlashSize = chipType.getFlashSize() != null ? chipType.getFlashSize().longValue() : Long.MAX_VALUE;
+        if (fileSize > maxFlashSize) {
+            throw new InvalidOperationException(
+                    "Firmware file size (" + fileSize + " bytes) exceeds chip type flash size limit (" + maxFlashSize + " bytes). " +
+                    "This chip type cannot accommodate firmware this large."
+            );
+        }
+
+        // 9. Calculate SHA-256 checksum
         String checksum = firmwareStorageService.calculateSha256(file);
         log.info("Calculated SHA-256 for '{}': {}", originalFilename, checksum);
 

@@ -393,6 +393,7 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
     - **Enforces mandatory digital signature** (blocks unsigned firmware).
     - Validates associated `ChipType` existence.
     - Enforces version uniqueness for each chip type (409 Conflict if duplicate version uploaded for the same chip type).
+    - **Validates firmware size against chip type flash size** (blocks firmware larger than chip type can accommodate).
     - Delegates streaming SHA-256 calculation and file saving to `FirmwareStorageService`.
     - Persists `FirmwareImage` record with checksum, file size, signature, and stored path.
   - `getAllFirmware()`: Retrieves all uploaded firmware images mapped to `FirmwareImageResponse`.
@@ -401,6 +402,17 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `getFirmwareByVersion(String)`: Finds firmware images by matching version string across chip families.
   - `updateFirmware(UUID, UpdateFirmwareRequest)`: Updates mutable fields (`isGeneric`, `description`).
   - `deleteFirmware(UUID)`: Safe deletion enforcing referential integrity (blocks deletion if referenced in active assignments or history); deletes physical `.bin` file from disk; removes database record.
+
+**Validation Order in uploadFirmware() (9 steps):**
+1. File null/empty check
+2. `.bin` extension check  
+3. Mandatory digital signature check
+4. Version required check
+5. Chip type ID required check
+6. Verify chip type exists
+7. Check for duplicate version for the same chip type
+8. **Validate firmware size against chip type flash size** ← **ADDED IN STAGE 10**
+9. Calculate SHA-256 checksum
 
 ---
 

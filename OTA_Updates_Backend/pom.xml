@@ -149,7 +149,7 @@
                 <configuration>
                     <source>25</source>
                     <target>25</target>
-                    <release></release>
+                    <release>25</release>
                     <annotationProcessorPaths>
                         <path>
                             <groupId>org.projectlombok</groupId>
