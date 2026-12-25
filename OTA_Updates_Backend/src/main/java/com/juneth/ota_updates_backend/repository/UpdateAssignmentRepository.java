@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,6 +27,62 @@ public interface UpdateAssignmentRepository extends JpaRepository<UpdateAssignme
     boolean existsByFirmwareImageId(UUID firmwareImageId);
 
     boolean existsByFirmwareImageIdAndStatus(UUID firmwareImageId, UpdateAssignmentStatus status);
+
+    List<UpdateAssignment> findByDeviceGroupIdOrderByCreatedAtDesc(UUID groupId);
+
+    /**
+     * Active assignments already queued against one group for one board.
+     *
+     * <p>This is the "one rollout per (group, chip type)" rule: a group may hold a
+     * NodeMCU-32S rollout and an ESP32-C3 rollout at the same time, but never two
+     * competing rollouts for the same board.</p>
+     */
+    @Query("""
+        SELECT ua FROM UpdateAssignment ua
+        WHERE ua.deviceGroup.id = :groupId
+          AND ua.firmwareImage.chipType.id = :chipTypeId
+          AND ua.status IN :statuses
+        ORDER BY ua.createdAt DESC
+    """)
+    List<UpdateAssignment> findGroupAssignmentsForChipType(
+            @Param("groupId") UUID groupId,
+            @Param("chipTypeId") UUID chipTypeId,
+            @Param("statuses") Collection<UpdateAssignmentStatus> statuses
+    );
+
+    /**
+     * Active assignments that would compete for the given devices for one board, whether
+     * they were assigned directly or reach the devices through a group they belong to.
+     */
+    @Query("""
+        SELECT DISTINCT ua FROM UpdateAssignment ua
+        LEFT JOIN ua.device d
+        LEFT JOIN ua.deviceGroup dg
+        LEFT JOIN dg.devices dgm
+        WHERE (d.id IN :deviceIds OR dgm.id IN :deviceIds)
+          AND ua.firmwareImage.chipType.id = :chipTypeId
+          AND ua.status IN :statuses
+        ORDER BY ua.createdAt DESC
+    """)
+    List<UpdateAssignment> findCompetingAssignments(
+            @Param("deviceIds") Collection<UUID> deviceIds,
+            @Param("chipTypeId") UUID chipTypeId,
+            @Param("statuses") Collection<UpdateAssignmentStatus> statuses
+    );
+
+    /**
+     * Every assignment that reaches a device directly or through any of its groups,
+     * in newest-first order.
+     */
+    @Query("""
+        SELECT DISTINCT ua FROM UpdateAssignment ua
+        LEFT JOIN ua.device d
+        LEFT JOIN ua.deviceGroup dg
+        LEFT JOIN dg.devices dgm
+        WHERE d.id = :deviceId OR dgm.id = :deviceId
+        ORDER BY ua.createdAt DESC
+    """)
+    List<UpdateAssignment> findAllAssignmentsForDevice(@Param("deviceId") UUID deviceId);
 
     Optional<UpdateAssignment> findFirstByDeviceIdAndStatusOrderByCreatedAtDesc(UUID deviceId, UpdateAssignmentStatus status);
 

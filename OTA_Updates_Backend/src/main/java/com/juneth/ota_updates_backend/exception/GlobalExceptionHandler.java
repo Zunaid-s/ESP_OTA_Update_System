@@ -1,5 +1,6 @@
 package com.juneth.ota_updates_backend.exception;
 
+import com.juneth.ota_updates_backend.dto.response.AssignmentConflictResponse;
 import com.juneth.ota_updates_backend.dto.response.ErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -72,6 +73,14 @@ public class GlobalExceptionHandler {
                 .path(request.getRequestURI())
                 .build();
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(errorResponse);
+    }
+
+    @ExceptionHandler(AssignmentConflictException.class)
+    public ResponseEntity<AssignmentConflictResponse> handleAssignmentConflictException(
+            AssignmentConflictException ex, HttpServletRequest request) {
+        log.warn("Assignment conflict: {}", ex.getMessage());
+        AssignmentConflictResponse response = ex.getConflictReport().forRequest(request.getRequestURI());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

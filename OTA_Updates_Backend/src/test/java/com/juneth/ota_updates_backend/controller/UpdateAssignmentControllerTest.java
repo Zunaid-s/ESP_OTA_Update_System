@@ -94,6 +94,15 @@ class UpdateAssignmentControllerTest {
                 .build());
     }
 
+    /**
+     * Device owns the many-to-many, so membership must be added on the device side —
+     * adding to {@code DeviceGroup.devices} alone is not persisted.
+     */
+    private void addToGroup(Device member, DeviceGroup group) {
+        member.getDeviceGroups().add(group);
+        deviceRepository.saveAndFlush(member);
+    }
+
     @BeforeEach
     void setup() {
         chipType = chipTypeRepository.findByName("NodeMCU-32S")
@@ -118,6 +127,10 @@ class UpdateAssignmentControllerTest {
 
         device = createDevice("Test Device-" + uniqueSuffix, chipType);
         deviceGroup = createGroup("Test Group");
+
+        // Stage 12 checks that a group actually contains devices running the board the
+        // firmware was built for, so the shared group needs a member.
+        addToGroup(device, deviceGroup);
     }
 
     @Test
