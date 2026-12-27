@@ -1,0 +1,33 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: ota-postgres
+    environment:
+      POSTGRES_DB: ota_updates_db
+      POSTGRES_USER: ota_user
+      POSTGRES_PASSWORD: ota_password
+    volumes:
+      - pg_data:/var/lib/postgresql/postgresql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ota_user -d ota_updates_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: ota-mosquitto
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/data:/mosquitto/data
+    environment:
+      - MOSQUITTO_PERSISTENCE=true
+
+volumes:
+  pg_data:
