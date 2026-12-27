@@ -48,9 +48,12 @@ These classes represent PostgreSQL relational database tables mapped through Jak
 ┌──────────────┐          ┌───────────────────────────┐                  │
 │FirmwareImage │ 1 ──── * │     UpdateAssignment      │ * ───────────────┘
 └──────────────┘          └───────────────────────────┘
-       │ 1                              │ 1
-       │                                │
-       ▼ *                              ▼ *
+       │ 1                   │ 1                 │ 1
+       │                     │                   ▼ *
+       │                     │         ┌────────────────────────┐
+       │                     │         │ UpdateAssignmentTarget │ (frozen snapshot)
+       │                     │         └────────────────────────┘
+       ▼ *                   ▼ *
 ┌─────────────────────────────────────────────────────┐
 │                    UpdateHistory                    │
 └─────────────────────────────────────────────────────┘
@@ -77,6 +80,7 @@ These classes represent PostgreSQL relational database tables mapped through Jak
   - `apiKey` (String, unique): Secret token used by the node to authenticate HTTP downloads and status reports.
   - `currentFirmwareVersion` (String): Version of the firmware currently running on the board.
   - `status` (DeviceStatus): Operational state (`UNPAIRED`, `PAIRING`, `PAIRED`, `ACTIVE`, `INACTIVE`).
+  - `archived` (boolean, NOT NULL, default `false`): Soft-archive flag added in Stage 13 (`V3__archive_flags.sql`); retains history references instead of hard-deleting retired devices.
   - `lastSeenAt` (LocalDateTime): Last heartbeat timestamp received via MQTT or HTTP.
   - `deviceGroups` (Set<DeviceGroup>): Groups this device belongs to (Many-to-Many via `device_group_memberships`).
   - `updateAssignments` (List<UpdateAssignment>): Direct update assignments targeted at this device.
@@ -88,6 +92,7 @@ These classes represent PostgreSQL relational database tables mapped through Jak
   - `id` (UUID): Primary key.
   - `name` (String, unique): Name of the group.
   - `description` (String): Purpose or location description.
+  - `archived` (boolean, NOT NULL, default `false`): Soft-archive flag added in Stage 13 (`V3__archive_flags.sql`).
   - `devices` (Set<Device>): Set of member devices (Many-to-Many via `device_group_memberships`).
   - `updateAssignments` (List<UpdateAssignment>): Batch update assignments targeted at this entire group.
 
@@ -103,6 +108,7 @@ These classes represent PostgreSQL relational database tables mapped through Jak
   - `checksum` (String): Cryptographic hash (e.g., SHA-256) for transmission integrity verification.
   - `signature` (String, NOT NULL): Digital cryptographic signature. **Mandatory:** ESP32 nodes verify this signature and reject unsigned binaries.
   - `isGeneric` (Boolean): Indicates whether the binary is general-purpose or device-specific.
+  - `archived` (boolean, NOT NULL, default `false`): Soft-archive flag added in Stage 13 (`V3__archive_flags.sql`); preserves metadata for audit history.
   - `description` (String): Release notes or build details.
 
 ### `UpdateAssignment.java` (`update_assignments` table)
@@ -112,7 +118,18 @@ These classes represent PostgreSQL relational database tables mapped through Jak
   - `device` (Device, nullable): Target device (if targeted individually).
   - `deviceGroup` (DeviceGroup, nullable): Target group (if targeted as a group).
   - `firmwareImage` (FirmwareImage): Firmware binary to deploy.
-  - `status` (UpdateAssignmentStatus): Current status (`PENDING`, `IN_PROGRESS`, `COMPLETED`, `FAILED`, `ROLLED_BACK`).
+  - `status` (UpdateAssignmentStatus): Current status (`PENDING`, `IN_PROGRESS`, `COMPLETED`, `PARTIALLY_COMPLETED`, `FAILED`, `ROLLED_BACK`, `CANCELLED`).
+
+### `UpdateAssignmentTarget.java` (`update_assignment_targets` table) *(Stage 13)*
+- **Purpose:** Frozen snapshot of the expected devices for a rollout at assignment creation time, preventing mid-rollout group membership changes from distorting outcome counts.
+- **Key Fields:**
+  - `id` (UUID): Primary key.
+  - `updateAssignment` (UpdateAssignment, FK `assignment_id`, NOT NULL): Owning rollout assignment (`ON DELETE CASCADE`).
+  - `device` (Device, FK `device_id`, NOT NULL): Target device expected to receive the update.
+  - `chipTypeName` (String, NOT NULL): Snapshot of the device's board name so outcomes remain readable if the device is archived.
+  - `lastReportedStatus` (UpdateHistoryStatus, nullable): Latest status reported by this device for this rollout.
+  - `createdAt` (LocalDateTime): Snapshot creation timestamp.
+- **Constraints:** Unique constraint on `(assignment_id, device_id)`.
 
 ### `UpdateHistory.java` (`update_history` table)
 - **Purpose:** Immutable audit record of each update attempt executed on a physical device.
@@ -144,11 +161,13 @@ These classes represent PostgreSQL relational database tables mapped through Jak
 
 ### `UpdateAssignmentStatus.java`
 - **Purpose:** High-level status of an update assignment batch or target.
-  - `PENDING`: Queued, awaiting pickup or push notification.
-  - `IN_PROGRESS`: Device(s) currently downloading or applying the update.
-  - `COMPLETED`: Successfully flashed on all target nodes.
-  - `FAILED`: Update process failed.
-  - `ROLLED_BACK`: Update failed and node safely rolled back to previous firmware partition.
+  - `PENDING`: Update queued, not yet sent to device.
+  - `IN_PROGRESS`: Device is downloading/applying the update.
+  - `COMPLETED`: Every expected device reported success.
+  - `PARTIALLY_COMPLETED`: Some devices succeeded, others failed or never reported *(Stage 13)*.
+  - `FAILED`: No device succeeded.
+  - `ROLLED_BACK`: Every device reverted to its previous version.
+  - `CANCELLED`: Assignment withdrawn before any node picked it up (row kept for audit) *(Stage 12)*.
 
 ### `UpdateHistoryStatus.java`
 - **Purpose:** Granular step-by-step telemetry reported by the ESP32 node during OTA execution.
@@ -204,13 +223,27 @@ Spring Data JPA interfaces providing automated CRUD operations, derived query me
 - `existsByFirmwareImageId(UUID firmwareImageId)`: Checks if any assignments reference this firmware image.
 - `existsByFirmwareImageIdAndStatus(UUID firmwareImageId, UpdateAssignmentStatus status)`: Checks if any active (e.g. `PENDING`, `IN_PROGRESS`) assignments reference this firmware image.
 
+### `UpdateAssignmentTargetRepository.java` *(Stage 13)*
+- Extends `JpaRepository<UpdateAssignmentTarget, UUID>`.
+- `findByUpdateAssignmentId(UUID assignmentId)`: Lists all frozen target rows for an assignment.
+- `findByUpdateAssignmentIdAndDeviceId(UUID assignmentId, UUID deviceId)`: Looks up one device's target row within an assignment.
+- `countByUpdateAssignmentId(UUID assignmentId)`: Total expected device count.
+- `countByUpdateAssignmentIdAndLastReportedStatus(UUID assignmentId, UpdateHistoryStatus status)`: Counts targets in a given status.
+- `findArchivedTargets(UUID assignmentId)`: Custom JPQL query returning targets whose device has `archived = true`.
+- `deleteByUpdateAssignmentId(UUID assignmentId)`: Deletes target rows for an assignment.
+
 ### `UpdateHistoryRepository.java`
 - Extends `JpaRepository<UpdateHistory, UUID>`.
+- `findAllByOrderByCreatedAtDesc()`: Returns all history entries, newest first *(Stage 13)*.
 - `findByDeviceIdOrderByCreatedAtDesc(UUID deviceId)`: Full history log for a device.
 - `findByUpdateAssignmentIdOrderByCreatedAtDesc(UUID assignmentId)`: History entries generated by an assignment.
 - `findByDeviceIdAndStatus(...)`: Filter device history by outcome.
 - `findFirstByDeviceIdOrderByCreatedAtDesc(UUID deviceId)`: Inspects the latest update attempt.
 - `existsByFirmwareImageId(UUID firmwareImageId)`: Checks if any update history audit logs reference this firmware image.
+- `countByFirmwareImageId(UUID firmwareImageId)`: Counts history rows referencing a firmware image *(Stage 13)*.
+- `countByUpdateAssignmentId(UUID assignmentId)`: Counts history rows linked to an assignment *(Stage 13)*.
+- `findAllForAssignment(UUID assignmentId)`: JPQL query returning all history rows for an assignment, newest first *(Stage 13)*.
+- `findForAssignmentAndDevice(UUID assignmentId, UUID deviceId)`: JPQL query returning history rows for one device within an assignment, newest first *(Stage 13)*.
 
 ---
 
@@ -230,8 +263,8 @@ Immutable Java records encapsulating incoming JSON payloads with Jakarta Bean Va
 | `AssignDeviceGroupsRequest` | Assign/replace groups for a device | `@NotNull` Set of group UUIDs |
 | `UploadFirmwareMetadataRequest`| Upload binary metadata | `@NotBlank` version, `@NotNull` chipTypeId, **`@NotBlank` signature** |
 | `UpdateFirmwareRequest` | Update mutable firmware metadata | Max 1000 chars description, boolean `isGeneric` |
-| `CreateUpdateAssignmentRequest`| Schedule an update | `@NotNull` firmwareId; `@AssertTrue` ensuring either deviceId or groupId is specified (not both); XOR validation ensures mutually exclusive targeting |
-| `RecordUpdateProgressRequest` | ESP32 update progress report | `@NotNull` deviceId, firmwareImageId, status |
+| `CreateUpdateAssignmentRequest`| Schedule an update | `@NotNull` firmwareImageId; `@AssertTrue` XOR (`deviceId` vs `groupId`); optional confirmation flags `confirmOverride`, `confirmUncoveredBoards` *(Stage 12)*, and `abandonPrevious` *(Stage 13)* |
+| `RecordUpdateProgressRequest` | ESP32 update progress report | `@NotNull` `status`; optional `assignmentId`, `firmwareImageId`, `previousVersion`, `newVersion`, `errorMessage`, `abandonPrevious` (`isAbandonPrevious()`). Device is resolved from `X-Device-Api-Key` header, not the body *(Stage 13)* |
 | `NodeStatusReport` | Heartbeat & telemetry from node | MAC address, firmware version, status, freeHeap, RSSI |
 
 ---
@@ -249,6 +282,7 @@ Immutable Java records carrying formatted data to API consumers, CLI, or WebSock
 | `DeviceResponse` | Full status of an ESP32 node | `id`, `name`, `chipTypeId`, `chipTypeName`, `macAddress`, `apiKey`, `currentFirmwareVersion`, `status`, `lastSeenAt`, `groups` |
 | `FirmwareImageResponse` | Metadata for uploaded firmware | `id`, `version`, `chipTypeName`, `fileName`, `fileSize`, `checksum`, `signature`, `isGeneric`, `description` (safe: no local file paths) |
 | `UpdateAssignmentResponse` | Target assignment status | `id`, target device/group names, `firmwareVersion`, `chipTypeName`, `status`, timestamps |
+| `AssignmentOutcomeResponse` | Per-device rollout outcome summary *(Stage 13)* | `assignmentId`, `assignmentStatus`, `target`, `firmwareVersion`, `chipTypeName`, `expectedCount`, `succeededCount`, `failedCount`, `rolledBackCount`, `notReportedCount`, `devices` (`List<DeviceOutcome>` with `deviceArchived`), `options` (`RETRY_FAILED`, `LEAVE_AS_IS`, `UPDATE_INDIVIDUALLY` when `PARTIALLY_COMPLETED`) |
 | `UpdateHistoryResponse` | Individual update audit entry | `id`, device name, version transition (`previousVersion` → `newVersion`), `status`, `errorMessage`, durations |
 | `ErrorResponse` | Standardized API error response | `timestamp`, `status`, `error`, `message`, `path`, `validationErrors` (field-level validation failures) |
 
@@ -438,6 +472,25 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
 7. Persist via repository save()
 8. Return DTO response
 
+### `UpdateHistoryService.java` *(Stage 13)*
+- **Purpose:** Manages device update progress reporting, history queries, rollout outcome aggregation, retries, and settlement of partially completed rollouts.
+- **Key Responsibilities:**
+  - `resolveDevice(String apiKey)`: Looks up a `Device` from the `X-Device-Api-Key` header value (returns `null` if blank or unrecognized).
+  - `getAllHistory()`: Lists all `UpdateHistory` entries ordered newest-first.
+  - `getById(UUID)`: Retrieves a single history entry by ID or throws `ResourceNotFoundException` (404).
+  - `getByDevice(UUID)`: Lists history entries for a device, newest-first.
+  - `getByAssignment(UUID)`: Lists history entries linked to an assignment, newest-first.
+  - `recordProgress(RecordUpdateProgressRequest, Device)`:
+    - Resolves `UpdateAssignment` and `FirmwareImage` by ID (404 if missing).
+    - Checks for the device's most recent non-terminal history row.
+    - If an open row exists and `status == STARTED` with `abandonPrevious=true`, closes the old row as `FAILED` (`"interrupted — node restarted mid-update"`) and opens a new `STARTED` row.
+    - Otherwise enforces strict progression: `STARTED → DOWNLOADING → DOWNLOADED → APPLYING → SUCCESS / FAILED / ROLLED_BACK` (throwing `InvalidOperationException` on invalid jumps or backward transitions).
+    - If no open row exists, requires the initial report to be `STARTED`.
+    - Sets `completedAt` on terminal statuses and recalculates the parent assignment status via `updateAssignmentStatus(...)` (using `UpdateAssignmentTarget` rows).
+  - `getAssignmentOutcome(UUID)`: Builds `AssignmentOutcomeResponse` from frozen `UpdateAssignmentTarget` rows and latest `UpdateHistory` entries, including `deviceArchived` flags and offering settlement options (`RETRY_FAILED`, `LEAVE_AS_IS`, `UPDATE_INDIVIDUALLY`) when status is `PARTIALLY_COMPLETED`.
+  - `retryFailed(UUID)`: Re-arms a `FAILED` or `PARTIALLY_COMPLETED` assignment back to `PENDING` and returns its updated outcome.
+  - `settleAssignment(UUID, String action)`: Settles a `PARTIALLY_COMPLETED` assignment (`LEAVE_AS_IS` retains current state; `UPDATE_INDIVIDUALLY` transitions status to `COMPLETED`; other actions throw `InvalidOperationException`).
+
 ---
 
 ## 12. REST Controllers (`controller`)
@@ -493,6 +546,22 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `POST /api/update-assignments` — Creates a new update assignment for an individual device or device group (201 Created). Validates XOR target (`deviceId` XOR `groupId` via `@AssertTrue` in `CreateUpdateAssignmentRequest`), chip type compatibility between device and firmware, and blocks creation if the target device/group already has a `PENDING` or `IN_PROGRESS` assignment. Returns 400 Bad Request for validation failures (both/neither target specified, chip type mismatch). Returns `UpdateAssignmentResponse` with target device/group name, firmware version, and assignment status.
   - `GET /api/update-assignments` — Lists all update assignments (200 OK).
   - `GET /api/update-assignments/{id}` — Retrieves a specific assignment by UUID (200 OK) or 404 Not Found. Returns `UpdateAssignmentResponse` with target device/group names, firmware version, chip type name, and status.
+
+### `NodeUpdateController.java` *(Stage 13)*
+- **Base Path:** `/api/nodes`
+- **Endpoints:**
+  - `POST /api/nodes/update-progress` — Records a single OTA progress step reported by a node (200 OK). Authenticates the device solely via the `X-Device-Api-Key` header (never from the request body); returns `401 Unauthorized` if missing or unrecognized. Enforces the strict status transition machine via `UpdateHistoryService.recordProgress(...)` (400 on invalid transitions).
+
+### `UpdateHistoryController.java` *(Stage 13)*
+- **Base Path:** `/api/update-history`
+- **Endpoints:**
+  - `GET /api/update-history` — Lists all update history records, newest-first (200 OK).
+  - `GET /api/update-history/{id}` — Retrieves a single history entry by UUID (200 OK) or 404 Not Found.
+  - `GET /api/update-history/device/{deviceId}` — Lists update history for a device, newest-first (200 OK).
+  - `GET /api/update-history/assignment/{assignmentId}` — Lists update history for an assignment, newest-first (200 OK).
+  - `GET /api/update-history/assignment/{assignmentId}/outcome` — Returns `AssignmentOutcomeResponse` aggregating expected vs reported device outcomes for a rollout (200 OK).
+  - `POST /api/update-history/assignment/{assignmentId}/retry` — Re-arms a `FAILED` or `PARTIALLY_COMPLETED` assignment to `PENDING` (200 OK).
+  - `POST /api/update-history/assignment/{assignmentId}/settle?action=LEAVE_AS_IS|UPDATE_INDIVIDUALLY` — Settles a `PARTIALLY_COMPLETED` assignment (200 OK; defaults `action` to `LEAVE_AS_IS`).
 
 ---
 

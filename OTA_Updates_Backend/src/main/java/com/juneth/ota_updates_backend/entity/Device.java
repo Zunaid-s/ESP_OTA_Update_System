@@ -27,8 +27,7 @@ public class Device {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (!(o instanceof Device)) return false;
-        Device device = (Device) o;
+        if (!(o instanceof Device device)) return false;
         return id != null && id.equals(device.id);
     }
 
@@ -59,6 +58,9 @@ public class Device {
     @Column(nullable = false)
     @Builder.Default
     private DeviceStatus status = DeviceStatus.PAIRED;
+
+    @Column(nullable = false)
+    private boolean archived = false;
 
     private LocalDateTime lastSeenAt;
 

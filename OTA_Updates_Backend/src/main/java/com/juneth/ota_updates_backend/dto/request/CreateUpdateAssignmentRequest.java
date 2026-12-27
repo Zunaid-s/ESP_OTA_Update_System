@@ -16,8 +16,12 @@ import java.util.UUID;
  *       report. Only PENDING assignments can be replaced; an IN_PROGRESS one is never
  *       overridden, so a report naming one cannot be confirmed.</li>
  *   <li>{@code confirmUncoveredBoards} — proceed with a group rollout even though some
- *       members have no firmware matching their chip type. Those members are skipped.</li>
+ *       group members have no firmware matching their chip type. Those members are skipped.</li>
  * </ul>
+ * <p>The new flag {@code abandonPrevious} controls whether a new {@code STARTED} report
+ * closes the device's open history row (marking it {@code FAILED} with "interrupted
+ * — node restarted mid-update"} before opening a new one. Defaults to {@code false} so
+ * the existing behaviour is unchanged.</p>
  */
 @Builder
 public record CreateUpdateAssignmentRequest(
@@ -30,7 +34,9 @@ public record CreateUpdateAssignmentRequest(
 
         Boolean confirmOverride,
 
-        Boolean confirmUncoveredBoards
+        Boolean confirmUncoveredBoards,
+
+        Boolean abandonPrevious
 ) {
     @AssertTrue(message = "Either deviceId or groupId must be provided, but not both")
     public boolean isValidTarget() {
@@ -43,5 +49,9 @@ public record CreateUpdateAssignmentRequest(
 
     public boolean isConfirmUncoveredBoards() {
         return Boolean.TRUE.equals(confirmUncoveredBoards);
+    }
+
+    public boolean isAbandonPrevious() {
+        return Boolean.TRUE.equals(abandonPrevious);
     }
 }

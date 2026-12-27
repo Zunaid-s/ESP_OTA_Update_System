@@ -29,8 +29,7 @@ public class DeviceGroup {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (!(o instanceof DeviceGroup)) return false;
-        DeviceGroup that = (DeviceGroup) o;
+        if (!(o instanceof DeviceGroup that)) return false;
         return id != null && id.equals(that.id);
     }
 
@@ -51,6 +50,9 @@ public class DeviceGroup {
     @UpdateTimestamp
     @Column(nullable = false)
     private LocalDateTime updatedAt;
+
+    @Column(nullable = false)
+    private boolean archived = false;
 
     @ManyToMany(mappedBy = "deviceGroups")
     @Builder.Default

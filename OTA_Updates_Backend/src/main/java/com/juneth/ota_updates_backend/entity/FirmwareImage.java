@@ -27,8 +27,7 @@ public class FirmwareImage {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (!(o instanceof FirmwareImage)) return false;
-        FirmwareImage that = (FirmwareImage) o;
+        if (!(o instanceof FirmwareImage that)) return false;
         return id != null && id.equals(that.id);
     }
 
@@ -57,6 +56,9 @@ public class FirmwareImage {
 
     @Column(nullable = false)
     private Boolean isGeneric;
+
+    @Column(nullable = false)
+    private boolean archived = false;
 
     private String description;
 

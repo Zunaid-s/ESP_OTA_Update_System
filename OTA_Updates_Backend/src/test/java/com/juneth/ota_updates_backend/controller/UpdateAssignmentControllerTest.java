@@ -1,6 +1,7 @@
 package com.juneth.ota_updates_backend.controller;
 
 import com.juneth.ota_updates_backend.dto.request.CreateUpdateAssignmentRequest;
+import com.juneth.ota_updates_backend.dto.response.AssignmentConflictResponse;
 import com.juneth.ota_updates_backend.entity.ChipType;
 import com.juneth.ota_updates_backend.entity.Device;
 import com.juneth.ota_updates_backend.entity.DeviceGroup;
@@ -169,9 +170,12 @@ class UpdateAssignmentControllerTest {
         mockMvc.perform(post("/api/update-assignments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.status", is(400)))
-                .andExpect(jsonPath("$.message", containsString("already has a PENDING update assignment")));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status", is(409)))
+                .andExpect(jsonPath("$.error", is("Conflict")))
+                .andExpect(jsonPath("$.message", containsString("already has an active update assignment")))
+                .andExpect(jsonPath("$.overridePossible", is(true)))
+                .andExpect(jsonPath("$.requiredConfirmations", hasItem(AssignmentConflictResponse.CONFIRM_OVERRIDE)));
     }
 
     @Test
@@ -189,9 +193,13 @@ class UpdateAssignmentControllerTest {
         mockMvc.perform(post("/api/update-assignments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.status", is(400)))
-                .andExpect(jsonPath("$.message", containsString("already has an IN_PROGRESS update assignment")));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status", is(409)))
+                .andExpect(jsonPath("$.error", is("Conflict")))
+                .andExpect(jsonPath("$.message", containsString("already in progress")))
+                .andExpect(jsonPath("$.overridePossible", is(false)))
+                .andExpect(jsonPath("$.requiredConfirmations", hasSize(0)))
+                .andExpect(jsonPath("$.busyAssignments", hasSize(0)));
     }
 
     @Test
