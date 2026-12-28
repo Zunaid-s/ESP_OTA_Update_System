@@ -1,13 +1,17 @@
 package com.juneth.ota_updates_backend.seeder;
 
+import com.juneth.ota_updates_backend.entity.AdminUser;
 import com.juneth.ota_updates_backend.entity.ChipType;
 import com.juneth.ota_updates_backend.entity.DeviceGroup;
+import com.juneth.ota_updates_backend.repository.AdminUserRepository;
 import com.juneth.ota_updates_backend.repository.ChipTypeRepository;
 import com.juneth.ota_updates_backend.repository.DeviceGroupRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,13 +35,41 @@ public class DataSeeder implements CommandLineRunner {
 
     private final ChipTypeRepository chipTypeRepository;
     private final DeviceGroupRepository deviceGroupRepository;
+    private final AdminUserRepository adminUserRepository;
+    private final PasswordEncoder passwordEncoder;
+
+    @Value("${app.auth.admin-username:admin}")
+    private String defaultAdminUsername;
+
+    @Value("${app.auth.admin-password:admin123}")
+    private String defaultAdminPassword;
 
     @Override
     @Transactional
     public void run(String... args) {
-        log.info("Starting DataSeeder for initial chip types and device groups...");
+        log.info("Starting DataSeeder for initial chip types, device groups, and admin user...");
         seedInitialBoards();
+        seedDefaultAdmin();
         log.info("DataSeeder completed successfully.");
+    }
+
+    public void seedDefaultAdmin() {
+        if (!adminUserRepository.existsByUsername(defaultAdminUsername)) {
+            if ("admin123".equals(defaultAdminPassword)) {
+                log.warn("Seeding default admin '{}' with insecure dev password. Set ADMIN_PASSWORD in production!",
+                        defaultAdminUsername);
+            }
+            AdminUser admin = AdminUser.builder()
+                    .username(defaultAdminUsername)
+                    .passwordHash(passwordEncoder.encode(defaultAdminPassword))
+                    .role("ADMIN")
+                    .enabled(true)
+                    .build();
+            adminUserRepository.save(admin);
+            log.info("Seeded default admin user: {}", defaultAdminUsername);
+        } else {
+            log.debug("Admin user '{}' already exists, skipping.", defaultAdminUsername);
+        }
     }
 
     public void seedInitialBoards() {

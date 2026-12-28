@@ -149,6 +149,9 @@ These classes represent PostgreSQL relational database tables mapped through Jak
 - **Purpose:** Tracks short-lived pairing sessions allowing an ESP32 node to exchange an 8-character uppercase alphanumeric `tempId` for permanent credentials.
 - **Key Fields:** `id`, `tempId` (unique, `A-Z0-9` only), `deviceName`, `chipType`, `groupIds` (`@ElementCollection`), `status` (`PairingStatus`), `device`, `claimedMacAddress`, `expiresAt`, `claimedAt`, `createdAt`.
 
+### `AdminUser.java` (`admin_users` table) *(Stage 26)*
+- **Purpose:** Stores admin accounts for session-based REST and WebSocket authentication (`id`, `username`, `passwordHash` BCrypt, `role`, `enabled`, `createdAt`).
+
 ---
 
 ## 3. Domain Enums (`enums`)
@@ -258,6 +261,10 @@ Spring Data JPA interfaces providing automated CRUD operations, derived query me
 - Extends `JpaRepository<PairingSession, UUID>`.
 - `findByTempId(String tempId)`, `existsByTempId(String tempId)`, `findAllByOrderByCreatedAtDesc()`, `findByStatus(PairingStatus status)`.
 
+### `AdminUserRepository.java` *(Stage 26)*
+- Extends `JpaRepository<AdminUser, UUID>`.
+- `findByUsername(String username)`, `existsByUsername(String username)`.
+
 ---
 
 ## 5. Request DTOs (`dto.request`)
@@ -282,6 +289,7 @@ Immutable Java records encapsulating incoming JSON payloads with Jakarta Bean Va
 | `MqttStatusMessage` | Inbound MQTT heartbeat/telemetry *(Stage 16)* | `apiKey` (must match topic `device_id`) + `macAddress`, `currentFirmwareVersion`, `status`, `freeHeap`, `rssi` |
 | `InitiatePairingRequest` | Start a device pairing session *(Stage 23)* | `@NotBlank` `name`, `@NotNull` `chipTypeId`, optional `groupIds`, optional `ttlMinutes` (`1..60`) |
 | `ClaimPairingRequest` | Node claims pairing credentials *(Stage 23)* | `@NotBlank` `tempId` (`^[A-Za-z0-9]{8}$`), `@NotBlank` `macAddress`, optional `currentFirmwareVersion` |
+| `LoginRequest` | Admin session login *(Stage 26)* | `@NotBlank` `username`, `@NotBlank` `password` |
 | `NodeStatusReport` | Heartbeat & telemetry from node | MAC address, firmware version, status, freeHeap, RSSI |
 
 ---
@@ -306,6 +314,7 @@ Immutable Java records carrying formatted data to API consumers, CLI, or WebSock
 | `PairingSessionResponse` | Pairing session details *(Stage 23)* | `id`, `tempId`, `deviceName`, `chipTypeId`, `chipTypeName`, `groupIds`, `status`, `deviceId`, `claimedMacAddress`, `expiresAt`, `claimedAt`, `createdAt` |
 | `ClaimPairingResponse` | One-time credentials returned on claim *(Stage 23)* | `deviceId`, `apiKey`, `deviceName`, `chipTypeName`, `groupNames`, `mqttBrokerHost`, `mqttBrokerPort` |
 | `LiveStatusEvent` | STOMP/WebSocket live event *(Stage 25)* | `eventType` (`UPDATE_PROGRESS`, `ASSIGNMENT_STATUS`, `DEVICE_STATUS`, `PAIRING_STATUS`), device/assignment/firmware/telemetry/pairing fields, `timestamp` (`@JsonInclude(NON_NULL)`) |
+| `AuthUserResponse` | Authenticated admin session info *(Stage 26)* | `username`, `role`, `authenticated` |
 | `ErrorResponse` | Standardized API error response | `timestamp`, `status`, `error`, `message`, `path`, `validationErrors` (field-level validation failures) |
 
 ---
@@ -389,11 +398,12 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
 
 **Package:** `com.juneth.ota_updates_backend.config`
 
-### `SecurityConfig.java`
-- **Purpose:** Initial development security configuration allowing unauthenticated access to REST API endpoints until Stage 26 (Session Authentication).
-- **Key Responsibilities:**
-  - Disables CSRF and CORS for headless API calls and CLI testing.
-  - Configures `SecurityFilterChain` permitting all HTTP requests during development.
+### `SecurityConfig.java` *(updated Stage 26)*
+- **Purpose:** Session-based Spring Security configuration (`JSESSIONID`, 24h timeout, BCrypt `PasswordEncoder`, `HttpSessionSecurityContextRepository`, JSON `401`/`403` responses).
+- **Access Rules:**
+  - Public: `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/pairing/claim`, `/api/nodes/**` (`X-Device-Api-Key`), `/actuator/health`.
+  - Authenticated (`ROLE_ADMIN`): `/api/**` (including `GET /api/auth/me`), `/ws`, `/ws-sockjs`.
+  - CSRF deferred until CLI/dashboard hardening.
 
 ### `MqttTopics.java` *(Stages 15 & 16)*
 - **Purpose:** Central helper for per-device MQTT topic names and parsing.
@@ -545,6 +555,9 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `claimPairing(ClaimPairingRequest)`: Validates session exists (`404`), not expired (`400`, persists `EXPIRED`), is `PENDING` (`400`), and MAC is not already registered (`409`); auto-enrolls device into its matching board `DeviceGroup` + configured `groupIds`; generates unique `apiKey`; marks session `CLAIMED`; returns `ClaimPairingResponse` including `app.pairing.advertised-mqtt-host` (or `app.mqtt.broker-host`) and `app.mqtt.broker-port`.
   - `getAllSessions()`, `getByTempId(String)`, `cancelPairing(String)`.
 
+### `AdminUserDetailsService.java` *(Stage 26)*
+- **Purpose:** Spring Security `UserDetailsService` loading enabled admin users from `AdminUserRepository` (PostgreSQL).
+
 ### `LiveStatusPublisher.java` *(Stage 25)*
 - **Purpose:** Broadcasts `LiveStatusEvent` messages over STOMP/WebSocket after transaction commit (`TransactionSynchronization.afterCommit()`), failing soft on send errors.
 - **Topics:** `/topic/updates`, `/topic/devices/{deviceId}`, `/topic/assignments/{assignmentId}`, `/topic/pairing/{tempId}`.
@@ -634,6 +647,13 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `GET /api/pairing` — Lists all pairing sessions, newest first (200 OK).
   - `GET /api/pairing/{tempId}` — Retrieves a pairing session status by `tempId` (200 OK or 404 Not Found).
   - `DELETE /api/pairing/{tempId}` — Cancels a `PENDING` pairing session (200 OK or 400 Bad Request).
+
+### `AuthController.java` *(Stage 26)*
+- **Base Path:** `/api/auth`
+- **Endpoints:**
+  - `POST /api/auth/login` — Authenticates username/password, saves `SecurityContext` into `HttpSession` (`JSESSIONID` cookie, 24h timeout), returns `AuthUserResponse` (`200 OK` or `401` JSON).
+  - `POST /api/auth/logout` — Invalidates `HttpSession` and clears `SecurityContext` (`200 OK`).
+  - `GET /api/auth/me` — Returns current authenticated admin (`200 OK` or `401`).
 
 ---
 
