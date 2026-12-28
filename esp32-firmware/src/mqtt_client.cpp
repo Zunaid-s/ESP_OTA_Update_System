@@ -148,8 +148,10 @@ bool OtaMqttClient::publishStatus(const char* deviceStatus, const char* macAddre
     // Note: PubSubClient::publish sends at QoS 0
     bool ok = client_.publish(statusTopic_.c_str(), out.c_str(), false);
     if (ok) {
-        Serial.printf("[MQTT] Published status to '%s' (status=%s, freeHeap=%u, rssi=%d)\n",
-                      statusTopic_.c_str(), deviceStatus, ESP.getFreeHeap(), rssi);
+        Serial.printf("[MQTT] Published status to '%s' (status=%s, freeHeap=%lu, rssi=%ld)\n",
+                      statusTopic_.c_str(), deviceStatus,
+                      static_cast<unsigned long>(ESP.getFreeHeap()),
+                      static_cast<long>(rssi));
     } else {
         Serial.printf("[MQTT] Failed to publish status to '%s'\n", statusTopic_.c_str());
     }

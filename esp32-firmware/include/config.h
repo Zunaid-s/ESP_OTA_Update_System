@@ -1,7 +1,7 @@
 #pragma once
 
 // Firmware metadata
-#define FIRMWARE_VERSION "0.2.0-stage20"
+#define FIRMWARE_VERSION "0.3.0-stage21"
 #define BOARD_NAME "NodeMCU-32S"
 
 // Serial configuration
@@ -19,7 +19,11 @@
 // Backend API paths
 #define SERVER_HEALTH_PATH "/actuator/health"
 #define SERVER_CHECK_UPDATE_PATH "/api/nodes/check-for-update"
+#define SERVER_DOWNLOAD_PATH_FMT "/api/nodes/firmware/%s/download"
 #define HEADER_DEVICE_API_KEY "X-Device-Api-Key"
+#define HEADER_FW_VERSION "X-Firmware-Version"
+#define HEADER_FW_CHECKSUM "X-Firmware-Checksum"
+#define HEADER_FW_SIGNATURE "X-Firmware-Signature"
 
 // MQTT configuration
 #define MQTT_BUFFER_SIZE 1024
@@ -27,3 +31,9 @@
 #define MQTT_RECONNECT_INTERVAL_MS 5000
 #define MQTT_STATUS_INTERVAL_MS 60000
 #define MQTT_NOTIFY_QOS 1
+
+// OTA update configuration
+#define OTA_BUFFER_SIZE 4096
+#define OTA_DOWNLOAD_TIMEOUT_MS 60000
+#define OTA_NVS_NAMESPACE "ota"
+#define OTA_REBOOT_DELAY_MS 500

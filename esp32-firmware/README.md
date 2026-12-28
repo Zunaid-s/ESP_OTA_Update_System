@@ -2,14 +2,14 @@
 
 PlatformIO firmware project for the `NodeMCU-32S` board.
 
-## Current Scope (Stages 19–20)
+## Current Scope (Stages 19–21)
 - Non-blocking WiFi connection manager with auto-reconnect and serial diagnostics (`WifiManager`)
 - Backend HTTP connectivity check (`GET /actuator/health`) and optional device API key verification (`GET /api/nodes/check-for-update`) via `ServerClient`
-- MQTT client (`PubSubClient` + `ArduinoJson` v7, 1024-byte buffer) subscribing to `ota/{device_id}/notify` (QoS 1), publishing heartbeats to `ota/{device_id}/status` every 60s (and immediately on connect), and providing `publishProgress(...)` for Stage 21
-- Dual OTA partition layout (`min_spiffs.csv`) prepared for Stage 21
+- MQTT client (`PubSubClient` + `ArduinoJson` v7, 1024-byte buffer) subscribing to `ota/{device_id}/notify` (QoS 1), publishing heartbeats to `ota/{device_id}/status` every 60s (and immediately on connect), and publishing OTA progress steps to `ota/{device_id}/progress`
+- OTA updater (`OtaUpdater`) streaming `.bin` files from `GET /api/nodes/firmware/{firmwareId}/download` directly into the inactive OTA partition (`min_spiffs.csv`), computing SHA-256 incrementally (`mbedtls_sha256`), verifying `X-Firmware-Signature` matches the notification, reporting `STARTED → DOWNLOADING → DOWNLOADED → APPLYING` over MQTT, persisting pending confirmation metadata in NVS (`Preferences`), rebooting, and reporting `SUCCESS` or `ROLLED_BACK` once back online
 - Secrets isolated in gitignored `include/secrets.h`
 
-*(Note: `PubSubClient` subscribes at QoS 1, while `publish()` uses QoS 0.)*
+*(Note: `PubSubClient` subscribes at QoS 1, while `publish()` uses QoS 0. Cryptographic RSA/ECDSA signature verification will follow once backend signing keys are implemented.)*
 
 ## Setup
 1. Copy the template config:
@@ -25,9 +25,10 @@ PlatformIO firmware project for the `NodeMCU-32S` board.
    ```
 
 ## Layout
-- `include/config.h` — non-secret timing constants, MQTT limits, API paths, and firmware metadata
+- `include/config.h` — non-secret timing constants, MQTT/OTA limits, API paths, and firmware metadata
 - `include/secrets.h.example` — template for local credentials (`include/secrets.h` is gitignored)
 - `include/wifi_manager.h` / `src/wifi_manager.cpp` — WiFi connect & non-blocking reconnect logic
 - `include/server_client.h` / `src/server_client.cpp` — backend HTTP health & auth verification
 - `include/mqtt_client.h` / `src/mqtt_client.cpp` — MQTT subscribe (`notify`) & publish (`status`, `progress`)
-- `src/main.cpp` — startup sequence and non-blocking main loop
+- `include/ota_updater.h` / `src/ota_updater.cpp` — streaming OTA download, SHA-256/signature checks, partition flash, and NVS post-reboot confirmation
+- `src/main.cpp` — startup sequence, deferred OTA execution, and non-blocking main loop

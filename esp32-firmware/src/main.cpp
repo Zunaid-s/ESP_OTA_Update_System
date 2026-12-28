@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "mqtt_client.h"
+#include "ota_updater.h"
 #include "server_client.h"
 #include "wifi_manager.h"
 
@@ -34,10 +35,20 @@ static OtaMqttClient mqttClient(
     MQTT_RECONNECT_INTERVAL_MS
 );
 
+static OtaUpdater otaUpdater(
+    SERVER_BASE_URL,
+    DEVICE_API_KEY,
+    mqttClient
+);
+
 static unsigned long lastServerCheckMs = 0;
 static unsigned long lastMqttStatusMs = 0;
 static bool initialChecksDone = false;
 static bool wasMqttConnected = false;
+
+static bool hasPendingUpdateNotification = false;
+static bool otaInProgress = false;
+static UpdateNotification pendingNotification;
 
 static void onUpdateNotification(const UpdateNotification& notification) {
     Serial.println("========================================");
@@ -51,14 +62,20 @@ static void onUpdateNotification(const UpdateNotification& notification) {
     Serial.printf("  Signature:     %s\n", notification.signature.c_str());
     Serial.println("========================================");
 
+    if (otaInProgress) {
+        Serial.println("[OTA] Update already in progress; ignoring notification");
+        return;
+    }
+
     if (notification.chipTypeName != BOARD_NAME) {
         Serial.printf("[OTA] WARNING: Ignoring notification for board '%s' (this device is '%s')\n",
                       notification.chipTypeName.c_str(), BOARD_NAME);
         return;
     }
 
-    // Stage 21 will trigger binary download, verification, and OTA partition flashing here.
-    Serial.println("[OTA] Board matches. Download & flashing will be wired in Stage 21.");
+    // Defer execution to loop() so we don't run HTTP/Update inside the PubSubClient callback.
+    pendingNotification = notification;
+    hasPendingUpdateNotification = true;
 }
 
 static void runServerChecks() {
@@ -74,7 +91,7 @@ void setup() {
 
     Serial.println();
     Serial.println("========================================");
-    Serial.println("ESP32 OTA Client - Stage 20");
+    Serial.println("ESP32 OTA Client - Stage 21");
     Serial.printf("Board:   %s\n", BOARD_NAME);
     Serial.printf("Version: %s\n", FIRMWARE_VERSION);
     Serial.printf("Server:  %s\n", SERVER_BASE_URL);
@@ -113,16 +130,30 @@ void loop() {
 
     mqttClient.loop();
     bool mqttNowConnected = mqttClient.isConnected();
-    if (mqttNowConnected && (!wasMqttConnected || (now - lastMqttStatusMs) >= MQTT_STATUS_INTERVAL_MS)) {
-        mqttClient.publishStatus(
-            "ACTIVE",
-            wifiManager.getMacAddress().c_str(),
-            FIRMWARE_VERSION,
-            wifiManager.getRssi()
-        );
-        lastMqttStatusMs = now;
+
+    if (mqttNowConnected) {
+        if (otaUpdater.hasPendingConfirmation()) {
+            otaUpdater.confirmPendingUpdate();
+        }
+
+        if (!wasMqttConnected || (now - lastMqttStatusMs) >= MQTT_STATUS_INTERVAL_MS) {
+            mqttClient.publishStatus(
+                "ACTIVE",
+                wifiManager.getMacAddress().c_str(),
+                FIRMWARE_VERSION,
+                wifiManager.getRssi()
+            );
+            lastMqttStatusMs = now;
+        }
     }
     wasMqttConnected = mqttNowConnected;
+
+    if (hasPendingUpdateNotification && !otaInProgress && !otaUpdater.hasPendingConfirmation()) {
+        hasPendingUpdateNotification = false;
+        otaInProgress = true;
+        otaUpdater.performUpdate(pendingNotification);
+        otaInProgress = false;
+    }
 
     delay(50);
 }

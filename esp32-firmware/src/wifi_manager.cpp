@@ -73,6 +73,6 @@ void WifiManager::printDiagnostics() const {
     Serial.printf("SSID:       %s\n", WiFi.SSID().c_str());
     Serial.printf("IP Address: %s\n", getIpAddress().c_str());
     Serial.printf("MAC Addr:   %s\n", getMacAddress().c_str());
-    Serial.printf("RSSI:       %d dBm\n", getRssi());
+    Serial.printf("RSSI:       %ld dBm\n", static_cast<long>(getRssi()));
     Serial.println("----------------------------------------");
 }
