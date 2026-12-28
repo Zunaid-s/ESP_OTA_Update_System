@@ -305,6 +305,7 @@ Immutable Java records carrying formatted data to API consumers, CLI, or WebSock
 | `UpdateHistoryResponse` | Individual update audit entry | `id`, device name, version transition (`previousVersion` → `newVersion`), `status`, `errorMessage`, durations |
 | `PairingSessionResponse` | Pairing session details *(Stage 23)* | `id`, `tempId`, `deviceName`, `chipTypeId`, `chipTypeName`, `groupIds`, `status`, `deviceId`, `claimedMacAddress`, `expiresAt`, `claimedAt`, `createdAt` |
 | `ClaimPairingResponse` | One-time credentials returned on claim *(Stage 23)* | `deviceId`, `apiKey`, `deviceName`, `chipTypeName`, `groupNames`, `mqttBrokerHost`, `mqttBrokerPort` |
+| `LiveStatusEvent` | STOMP/WebSocket live event *(Stage 25)* | `eventType` (`UPDATE_PROGRESS`, `ASSIGNMENT_STATUS`, `DEVICE_STATUS`, `PAIRING_STATUS`), device/assignment/firmware/telemetry/pairing fields, `timestamp` (`@JsonInclude(NON_NULL)`) |
 | `ErrorResponse` | Standardized API error response | `timestamp`, `status`, `error`, `message`, `path`, `validationErrors` (field-level validation failures) |
 
 ---
@@ -412,6 +413,12 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - Configures `DefaultMqttPahoClientFactory` (`tcp://{broker-host}:{broker-port}`, auto-reconnect, `cleanSession = false` so queued QoS 1 inbound messages survive brief restarts, plus optional `app.mqtt.username` / `app.mqtt.password` credentials added in Stage 20).
   - Outbound: `mqttOutboundChannel` (`DirectChannel`) and `MqttPahoMessageHandler` (`async = true`, default QoS `1`, `retained = false`).
   - Inbound: `mqttInboundChannel` (`DirectChannel`), `MqttPahoMessageDrivenChannelAdapter` (client ID `${app.mqtt.client-id}-inbound`, subscribed to `ota/+/progress` and `ota/+/status`, QoS `1`), and `@ServiceActivator` routing to `MqttSubscriberService.handleInboundMessage(...)`.
+
+### `WebSocketConfig.java` *(Stage 25)*
+- **Purpose:** Configures STOMP over WebSocket for real-time status streaming.
+- **Endpoints & Broker:**
+  - Simple broker on `/topic` with application prefix `/app`.
+  - Plain WebSocket endpoint `/ws` and SockJS fallback `/ws-sockjs` (`setAllowedOriginPatterns("*")` for dev).
 
 ---
 
@@ -537,6 +544,10 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `initiatePairing(InitiatePairingRequest)`: Validates `ChipType` and non-archived `groupIds`, generates unique 8-char alphanumeric `tempId` (`SecureRandom`, default 10m TTL), persists `PENDING` session.
   - `claimPairing(ClaimPairingRequest)`: Validates session exists (`404`), not expired (`400`, persists `EXPIRED`), is `PENDING` (`400`), and MAC is not already registered (`409`); auto-enrolls device into its matching board `DeviceGroup` + configured `groupIds`; generates unique `apiKey`; marks session `CLAIMED`; returns `ClaimPairingResponse` including `app.pairing.advertised-mqtt-host` (or `app.mqtt.broker-host`) and `app.mqtt.broker-port`.
   - `getAllSessions()`, `getByTempId(String)`, `cancelPairing(String)`.
+
+### `LiveStatusPublisher.java` *(Stage 25)*
+- **Purpose:** Broadcasts `LiveStatusEvent` messages over STOMP/WebSocket after transaction commit (`TransactionSynchronization.afterCommit()`), failing soft on send errors.
+- **Topics:** `/topic/updates`, `/topic/devices/{deviceId}`, `/topic/assignments/{assignmentId}`, `/topic/pairing/{tempId}`.
 
 ---
 

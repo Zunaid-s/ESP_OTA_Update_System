@@ -3,6 +3,7 @@ package com.juneth.ota_updates_backend.service;
 import com.juneth.ota_updates_backend.dto.request.ClaimPairingRequest;
 import com.juneth.ota_updates_backend.dto.request.InitiatePairingRequest;
 import com.juneth.ota_updates_backend.dto.response.ClaimPairingResponse;
+import com.juneth.ota_updates_backend.dto.response.LiveStatusEvent;
 import com.juneth.ota_updates_backend.dto.response.PairingSessionResponse;
 import com.juneth.ota_updates_backend.entity.ChipType;
 import com.juneth.ota_updates_backend.entity.Device;
@@ -45,6 +46,7 @@ public class PairingService {
     private final ChipTypeRepository chipTypeRepository;
     private final DeviceGroupRepository deviceGroupRepository;
     private final DeviceRepository deviceRepository;
+    private final LiveStatusPublisher liveStatusPublisher;
 
     @Value("${app.pairing.advertised-mqtt-host:}")
     private String advertisedMqttHost;
@@ -158,6 +160,15 @@ public class PairingService {
 
         log.info("Pairing session '{}' claimed by MAC {} -> created device ID {}",
                 normalizedTempId, normalizedMac, savedDevice.getId());
+
+        liveStatusPublisher.publishAfterCommit(LiveStatusEvent.builder()
+                .eventType(LiveStatusEvent.EventType.PAIRING_STATUS)
+                .tempId(normalizedTempId)
+                .deviceId(savedDevice.getId())
+                .deviceName(savedDevice.getName())
+                .status(PairingStatus.CLAIMED.name())
+                .timestamp(now)
+                .build());
 
         Set<String> groupNames = groups.stream()
                 .map(DeviceGroup::getName)

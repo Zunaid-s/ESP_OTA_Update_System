@@ -3,6 +3,7 @@ package com.juneth.ota_updates_backend.service;
 import com.juneth.ota_updates_backend.config.MqttTopics;
 import com.juneth.ota_updates_backend.dto.request.MqttProgressMessage;
 import com.juneth.ota_updates_backend.dto.request.MqttStatusMessage;
+import com.juneth.ota_updates_backend.dto.response.LiveStatusEvent;
 import com.juneth.ota_updates_backend.entity.Device;
 import com.juneth.ota_updates_backend.exception.InvalidOperationException;
 import com.juneth.ota_updates_backend.exception.ResourceNotFoundException;
@@ -36,6 +37,7 @@ public class MqttSubscriberService {
 
     private final DeviceRepository deviceRepository;
     private final UpdateHistoryService updateHistoryService;
+    private final LiveStatusPublisher liveStatusPublisher;
     private final ObjectMapper objectMapper;
 
     public void handleInboundMessage(Message<?> message) {
@@ -126,6 +128,17 @@ public class MqttSubscriberService {
         log.info("Updated status for device {} via MQTT (status={}, version={}, freeHeap={}, rssi={})",
                 deviceId, device.getStatus(), device.getCurrentFirmwareVersion(),
                 statusMessage.freeHeap(), statusMessage.rssi());
+
+        liveStatusPublisher.publishAfterCommit(LiveStatusEvent.builder()
+                .eventType(LiveStatusEvent.EventType.DEVICE_STATUS)
+                .deviceId(device.getId())
+                .deviceName(device.getName())
+                .version(device.getCurrentFirmwareVersion())
+                .status(device.getStatus().name())
+                .freeHeap(statusMessage.freeHeap())
+                .rssi(statusMessage.rssi())
+                .timestamp(LocalDateTime.now())
+                .build());
     }
 
     private Device authenticateDevice(UUID topicDeviceId, String apiKey, String topic) {

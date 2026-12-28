@@ -2,6 +2,7 @@ package com.juneth.ota_updates_backend.service;
 
 import com.juneth.ota_updates_backend.dto.request.RecordUpdateProgressRequest;
 import com.juneth.ota_updates_backend.dto.response.AssignmentOutcomeResponse;
+import com.juneth.ota_updates_backend.dto.response.LiveStatusEvent;
 import com.juneth.ota_updates_backend.dto.response.UpdateHistoryResponse;
 import com.juneth.ota_updates_backend.dto.response.UpdateNotificationPayload;
 import com.juneth.ota_updates_backend.entity.*;
@@ -33,6 +34,7 @@ public class UpdateHistoryService {
     private final DeviceRepository deviceRepository;
     private final UpdateHistoryMapper historyMapper;
     private final MqttPublisherService mqttPublisherService;
+    private final LiveStatusPublisher liveStatusPublisher;
 
     @Transactional(readOnly = true)
     public Device resolveDevice(String apiKey) {
@@ -170,6 +172,20 @@ public class UpdateHistoryService {
             device.setLastSeenAt(LocalDateTime.now());
             deviceRepository.save(device);
         }
+
+        liveStatusPublisher.publishAfterCommit(LiveStatusEvent.builder()
+                .eventType(LiveStatusEvent.EventType.UPDATE_PROGRESS)
+                .deviceId(device.getId())
+                .deviceName(device.getName())
+                .assignmentId(assignment.getId())
+                .assignmentStatus(assignment.getStatus().name())
+                .firmwareImageId(firmwareImage.getId())
+                .version(saved.getNewVersion() != null ? saved.getNewVersion() : firmwareImage.getVersion())
+                .previousVersion(saved.getPreviousVersion())
+                .status(saved.getStatus().name())
+                .errorMessage(saved.getErrorMessage())
+                .timestamp(LocalDateTime.now())
+                .build());
 
         return historyMapper.toResponse(saved);
     }
@@ -423,6 +439,14 @@ public class UpdateHistoryService {
             assignment.setStatus(newStatus);
             assignmentRepository.save(assignment);
             log.info("Assignment {} status updated from {} to {}", assignment.getId(), oldStatus, newStatus);
+
+            liveStatusPublisher.publishAfterCommit(LiveStatusEvent.builder()
+                    .eventType(LiveStatusEvent.EventType.ASSIGNMENT_STATUS)
+                    .assignmentId(assignment.getId())
+                    .assignmentStatus(newStatus.name())
+                    .status(newStatus.name())
+                    .timestamp(LocalDateTime.now())
+                    .build());
         }
     }
 }

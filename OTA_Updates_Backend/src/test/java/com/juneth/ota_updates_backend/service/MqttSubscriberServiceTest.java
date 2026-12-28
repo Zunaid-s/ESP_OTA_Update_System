@@ -27,6 +27,7 @@ class MqttSubscriberServiceTest {
 
     private DeviceRepository deviceRepository;
     private UpdateHistoryService updateHistoryService;
+    private LiveStatusPublisher liveStatusPublisher;
     private MqttSubscriberService subscriberService;
 
     private UUID deviceId;
@@ -36,7 +37,8 @@ class MqttSubscriberServiceTest {
     void setup() {
         deviceRepository = mock(DeviceRepository.class);
         updateHistoryService = mock(UpdateHistoryService.class);
-        subscriberService = new MqttSubscriberService(deviceRepository, updateHistoryService, new ObjectMapper());
+        liveStatusPublisher = mock(LiveStatusPublisher.class);
+        subscriberService = new MqttSubscriberService(deviceRepository, updateHistoryService, liveStatusPublisher, new ObjectMapper());
 
         deviceId = UUID.randomUUID();
         device = Device.builder()
@@ -175,5 +177,6 @@ class MqttSubscriberServiceTest {
         assertThat(device.getCurrentFirmwareVersion()).isEqualTo("1.2.0");
         assertThat(device.getLastSeenAt()).isNotNull();
         verify(deviceRepository).save(device);
+        verify(liveStatusPublisher).publishAfterCommit(any());
     }
 }
