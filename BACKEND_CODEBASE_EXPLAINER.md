@@ -145,6 +145,10 @@ These classes represent PostgreSQL relational database tables mapped through Jak
   - `startedAt` (LocalDateTime): When the update cycle started.
   - `completedAt` (LocalDateTime): When the cycle concluded.
 
+### `PairingSession.java` (`pairing_sessions` & `pairing_session_groups` tables) *(Stage 23)*
+- **Purpose:** Tracks short-lived pairing sessions allowing an ESP32 node to exchange an 8-character uppercase alphanumeric `tempId` for permanent credentials.
+- **Key Fields:** `id`, `tempId` (unique, `A-Z0-9` only), `deviceName`, `chipType`, `groupIds` (`@ElementCollection`), `status` (`PairingStatus`), `device`, `claimedMacAddress`, `expiresAt`, `claimedAt`, `createdAt`.
+
 ---
 
 ## 3. Domain Enums (`enums`)
@@ -178,6 +182,9 @@ These classes represent PostgreSQL relational database tables mapped through Jak
   - `SUCCESS`: Node booted from new partition and verified app rollback validity.
   - `FAILED`: Network drop, write error, or signature mismatch during update.
   - `ROLLED_BACK`: Node failed to boot or validation failed, reverted to original partition via ESP-IDF OTA rollback.
+
+### `PairingStatus.java` *(Stage 23)*
+- **Purpose:** Tracks lifecycle of a pairing session (`PENDING`, `CLAIMED`, `EXPIRED`, `CANCELLED`).
 
 ---
 
@@ -247,6 +254,10 @@ Spring Data JPA interfaces providing automated CRUD operations, derived query me
 - `findAllForAssignment(UUID assignmentId)`: JPQL query returning all history rows for an assignment, newest first *(Stage 13)*.
 - `findForAssignmentAndDevice(UUID assignmentId, UUID deviceId)`: JPQL query returning history rows for one device within an assignment, newest first *(Stage 13)*.
 
+### `PairingSessionRepository.java` *(Stage 23)*
+- Extends `JpaRepository<PairingSession, UUID>`.
+- `findByTempId(String tempId)`, `existsByTempId(String tempId)`, `findAllByOrderByCreatedAtDesc()`, `findByStatus(PairingStatus status)`.
+
 ---
 
 ## 5. Request DTOs (`dto.request`)
@@ -269,6 +280,8 @@ Immutable Java records encapsulating incoming JSON payloads with Jakarta Bean Va
 | `RecordUpdateProgressRequest` | ESP32 update progress report | `@NotNull` `status`; optional `assignmentId`, `firmwareImageId`, `previousVersion`, `newVersion`, `errorMessage`, `abandonPrevious` (`isAbandonPrevious()`). Device is resolved from `X-Device-Api-Key` header, not the body *(Stage 13)* |
 | `MqttProgressMessage` | Inbound MQTT progress report *(Stage 16)* | `apiKey` (must match topic `device_id`) + `assignmentId`, `firmwareImageId`, `status`, `previousVersion`, `newVersion`, `errorMessage`, `abandonPrevious`; `toProgressRequest()` |
 | `MqttStatusMessage` | Inbound MQTT heartbeat/telemetry *(Stage 16)* | `apiKey` (must match topic `device_id`) + `macAddress`, `currentFirmwareVersion`, `status`, `freeHeap`, `rssi` |
+| `InitiatePairingRequest` | Start a device pairing session *(Stage 23)* | `@NotBlank` `name`, `@NotNull` `chipTypeId`, optional `groupIds`, optional `ttlMinutes` (`1..60`) |
+| `ClaimPairingRequest` | Node claims pairing credentials *(Stage 23)* | `@NotBlank` `tempId` (`^[A-Za-z0-9]{8}$`), `@NotBlank` `macAddress`, optional `currentFirmwareVersion` |
 | `NodeStatusReport` | Heartbeat & telemetry from node | MAC address, firmware version, status, freeHeap, RSSI |
 
 ---
@@ -290,6 +303,8 @@ Immutable Java records carrying formatted data to API consumers, CLI, or WebSock
 | `CheckForUpdateResponse` | Response for `GET /api/nodes/check-for-update` *(Stage 15)* | `updateAvailable`, optional firmware/assignment fields (`@JsonInclude(NON_NULL)`, returns `{"updateAvailable": false}` when none pending) |
 | `AssignmentOutcomeResponse` | Per-device rollout outcome summary *(Stage 13)* | `assignmentId`, `assignmentStatus`, `target`, `firmwareVersion`, `chipTypeName`, `expectedCount`, `succeededCount`, `failedCount`, `rolledBackCount`, `notReportedCount`, `devices` (`List<DeviceOutcome>` with `deviceArchived`), `options` (`RETRY_FAILED`, `LEAVE_AS_IS`, `UPDATE_INDIVIDUALLY` when `PARTIALLY_COMPLETED`) |
 | `UpdateHistoryResponse` | Individual update audit entry | `id`, device name, version transition (`previousVersion` → `newVersion`), `status`, `errorMessage`, durations |
+| `PairingSessionResponse` | Pairing session details *(Stage 23)* | `id`, `tempId`, `deviceName`, `chipTypeId`, `chipTypeName`, `groupIds`, `status`, `deviceId`, `claimedMacAddress`, `expiresAt`, `claimedAt`, `createdAt` |
+| `ClaimPairingResponse` | One-time credentials returned on claim *(Stage 23)* | `deviceId`, `apiKey`, `deviceName`, `chipTypeName`, `groupNames`, `mqttBrokerHost`, `mqttBrokerPort` |
 | `ErrorResponse` | Standardized API error response | `timestamp`, `status`, `error`, `message`, `path`, `validationErrors` (field-level validation failures) |
 
 ---
@@ -516,6 +531,13 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `retryFailed(UUID)`: Re-arms a `FAILED` or `PARTIALLY_COMPLETED` assignment back to `PENDING` and re-publishes MQTT notifications (after commit) only to non-`SUCCESS`, non-archived target devices.
   - `settleAssignment(UUID, String action)`: Settles a `PARTIALLY_COMPLETED` assignment (`LEAVE_AS_IS` retains current state; `UPDATE_INDIVIDUALLY` transitions status to `COMPLETED`; other actions throw `InvalidOperationException`).
 
+### `PairingService.java` *(Stage 23)*
+- **Purpose:** Manages short-lived device pairing sessions and permanent credential handoff.
+- **Key Responsibilities:**
+  - `initiatePairing(InitiatePairingRequest)`: Validates `ChipType` and non-archived `groupIds`, generates unique 8-char alphanumeric `tempId` (`SecureRandom`, default 10m TTL), persists `PENDING` session.
+  - `claimPairing(ClaimPairingRequest)`: Validates session exists (`404`), not expired (`400`, persists `EXPIRED`), is `PENDING` (`400`), and MAC is not already registered (`409`); auto-enrolls device into its matching board `DeviceGroup` + configured `groupIds`; generates unique `apiKey`; marks session `CLAIMED`; returns `ClaimPairingResponse` including `app.pairing.advertised-mqtt-host` (or `app.mqtt.broker-host`) and `app.mqtt.broker-port`.
+  - `getAllSessions()`, `getByTempId(String)`, `cancelPairing(String)`.
+
 ---
 
 ## 12. REST Controllers (`controller`)
@@ -592,6 +614,15 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `GET /api/update-history/assignment/{assignmentId}/outcome` — Returns `AssignmentOutcomeResponse` aggregating expected vs reported device outcomes for a rollout (200 OK).
   - `POST /api/update-history/assignment/{assignmentId}/retry` — Re-arms a `FAILED` or `PARTIALLY_COMPLETED` assignment to `PENDING` (200 OK).
   - `POST /api/update-history/assignment/{assignmentId}/settle?action=LEAVE_AS_IS|UPDATE_INDIVIDUALLY` — Settles a `PARTIALLY_COMPLETED` assignment (200 OK; defaults `action` to `LEAVE_AS_IS`).
+
+### `PairingController.java` *(Stage 23)*
+- **Base Path:** `/api/pairing`
+- **Endpoints:**
+  - `POST /api/pairing/initiate` — Creates a `PENDING` pairing session with an 8-char alphanumeric `tempId` (201 Created).
+  - `POST /api/pairing/claim` — Claims a `PENDING` session by `tempId` + `macAddress`, creates the `Device`, and returns `deviceId`, `apiKey`, `groupNames`, `mqttBrokerHost`, and `mqttBrokerPort` (200 OK; `409` on duplicate MAC).
+  - `GET /api/pairing` — Lists all pairing sessions, newest first (200 OK).
+  - `GET /api/pairing/{tempId}` — Retrieves a pairing session status by `tempId` (200 OK or 404 Not Found).
+  - `DELETE /api/pairing/{tempId}` — Cancels a `PENDING` pairing session (200 OK or 400 Bad Request).
 
 ---
 

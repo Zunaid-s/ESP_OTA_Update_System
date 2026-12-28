@@ -35,5 +35,7 @@ app:
     password: ota_password
 #    username: ${MQTT_USERNAME:}
 #    password: ${MQTT_PASSWORD:}
+  pairing:
+    advertised-mqtt-host: ${MQTT_ADVERTISED_HOST:}
   signing:
     key-env-var: OTA_SIGNING_KEY
