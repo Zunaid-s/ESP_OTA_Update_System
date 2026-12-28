@@ -9,6 +9,8 @@ public:
                const char* apiKey,
                OtaMqttClient& mqttClient);
 
+    void setApiKey(const String& apiKey);
+
     // Executes the full OTA sequence (STARTED -> DOWNLOADING -> DOWNLOADED -> APPLYING -> reboot).
     // Returns false if aborted/failed (already reported FAILED over MQTT when possible).
     bool performUpdate(const UpdateNotification& notification, bool abandonPrevious = false);

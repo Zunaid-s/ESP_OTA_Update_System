@@ -25,6 +25,10 @@ OtaUpdater::OtaUpdater(const char* serverBaseUrl,
     }
 }
 
+void OtaUpdater::setApiKey(const String& apiKey) {
+    apiKey_ = apiKey;
+}
+
 bool OtaUpdater::hasPendingConfirmation() const {
     Preferences prefs;
     if (!prefs.begin(OTA_NVS_NAMESPACE, true)) {

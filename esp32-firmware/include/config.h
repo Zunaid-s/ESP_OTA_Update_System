@@ -1,7 +1,7 @@
 #pragma once
 
 // Firmware metadata
-#define FIRMWARE_VERSION "0.4.0-stage22"
+#define FIRMWARE_VERSION "0.5.0-stage24"
 #define BOARD_NAME "NodeMCU-32S"
 
 // Serial configuration
@@ -21,6 +21,7 @@
 #define SERVER_HEALTH_PATH "/actuator/health"
 #define SERVER_CHECK_UPDATE_PATH "/api/nodes/check-for-update"
 #define SERVER_DOWNLOAD_PATH_FMT "/api/nodes/firmware/%s/download"
+#define SERVER_PAIRING_CLAIM_PATH "/api/pairing/claim"
 #define HEADER_DEVICE_API_KEY "X-Device-Api-Key"
 #define HEADER_FW_VERSION "X-Firmware-Version"
 #define HEADER_FW_CHECKSUM "X-Firmware-Checksum"
@@ -38,3 +39,8 @@
 #define OTA_DOWNLOAD_TIMEOUT_MS 60000
 #define OTA_NVS_NAMESPACE "ota"
 #define OTA_REBOOT_DELAY_MS 500
+
+// Pairing & credential storage configuration
+#define CREDS_NVS_NAMESPACE "creds"
+#define PAIRING_RETRY_INTERVAL_MS 15000
+#define SERIAL_CMD_RESET_CREDS "RESET_CREDS"

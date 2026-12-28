@@ -27,6 +27,10 @@ public:
                   const char* apiKey,
                   unsigned long reconnectIntervalMs);
 
+    void configure(const char* brokerHost,
+                   uint16_t brokerPort,
+                   const char* deviceId,
+                   const char* apiKey);
     void begin();
     void loop();
 

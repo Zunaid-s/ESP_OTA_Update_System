@@ -24,6 +24,20 @@ OtaMqttClient::OtaMqttClient(const char* brokerHost,
     progressTopic_ = "ota/" + deviceId_ + "/progress";
 }
 
+void OtaMqttClient::configure(const char* brokerHost,
+                              uint16_t brokerPort,
+                              const char* deviceId,
+                              const char* apiKey) {
+    brokerHost_ = brokerHost;
+    brokerPort_ = brokerPort;
+    deviceId_ = deviceId;
+    apiKey_ = apiKey;
+    clientId_ = "esp32-" + deviceId_;
+    notifyTopic_ = "ota/" + deviceId_ + "/notify";
+    statusTopic_ = "ota/" + deviceId_ + "/status";
+    progressTopic_ = "ota/" + deviceId_ + "/progress";
+}
+
 bool OtaMqttClient::isConfigured() const {
     return brokerHost_.length() > 0 && deviceId_.length() > 0 && apiKey_.length() > 0;
 }

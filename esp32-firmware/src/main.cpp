@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
 #include "config.h"
+#include "credential_store.h"
 #include "mqtt_client.h"
 #include "ota_updater.h"
 #include "server_client.h"
@@ -12,6 +13,13 @@
 #error "Missing include/secrets.h. Copy include/secrets.h.example to include/secrets.h and fill in your credentials."
 #endif
 
+#ifndef PAIRING_TEMP_ID
+#define PAIRING_TEMP_ID ""
+#endif
+
+static CredentialStore credentialStore;
+static DeviceCredentials activeCreds;
+
 static WifiManager wifiManager(
     WIFI_SSID,
     WIFI_PASSWORD,
@@ -21,7 +29,7 @@ static WifiManager wifiManager(
 
 static ServerClient serverClient(
     SERVER_BASE_URL,
-    DEVICE_API_KEY,
+    "",
     HTTP_TIMEOUT_MS
 );
 
@@ -30,27 +38,45 @@ static OtaMqttClient mqttClient(
     MQTT_BROKER_PORT,
     MQTT_USERNAME,
     MQTT_PASSWORD,
-    DEVICE_ID,
-    DEVICE_API_KEY,
+    "",
+    "",
     MQTT_RECONNECT_INTERVAL_MS
 );
 
 static OtaUpdater otaUpdater(
     SERVER_BASE_URL,
-    DEVICE_API_KEY,
+    "",
     mqttClient
 );
 
 static unsigned long lastServerCheckMs = 0;
 static unsigned long lastMqttStatusMs = 0;
 static unsigned long lastBootCheckAttemptMs = 0;
+static unsigned long lastPairingAttemptMs = 0;
 static bool initialChecksDone = false;
 static bool wasMqttConnected = false;
 static bool bootUpdateCheckDone = false;
+static bool pairingMode = false;
+static bool pairingStopped = false;
 
 static bool hasPendingUpdateNotification = false;
 static bool otaInProgress = false;
 static UpdateNotification pendingNotification;
+
+static void handleSerialCommands() {
+    if (!Serial.available()) {
+        return;
+    }
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+    if (cmd == SERIAL_CMD_RESET_CREDS) {
+        Serial.println("[System] RESET_CREDS received — clearing NVS credentials and rebooting...");
+        credentialStore.clear();
+        Serial.flush();
+        delay(300);
+        ESP.restart();
+    }
+}
 
 static void onUpdateNotification(const UpdateNotification& notification) {
     Serial.println("========================================");
@@ -80,21 +106,61 @@ static void onUpdateNotification(const UpdateNotification& notification) {
     hasPendingUpdateNotification = true;
 }
 
+static void loadActiveCredentials() {
+    if (credentialStore.load(activeCreds)) {
+        Serial.printf("[Creds] Loaded credentials from NVS (deviceId=%s)\n",
+                      activeCreds.deviceId.c_str());
+    } else if (strlen(DEVICE_ID) > 0 && strlen(DEVICE_API_KEY) > 0) {
+        activeCreds.deviceId = DEVICE_ID;
+        activeCreds.apiKey = DEVICE_API_KEY;
+        activeCreds.mqttBrokerHost = MQTT_BROKER_HOST;
+        activeCreds.mqttBrokerPort = MQTT_BROKER_PORT;
+        Serial.printf("[Creds] NVS empty; using fallback credentials from secrets.h (deviceId=%s)\n",
+                      activeCreds.deviceId.c_str());
+    }
+
+    if (activeCreds.isComplete()) {
+        if (activeCreds.mqttBrokerHost.isEmpty()) {
+            activeCreds.mqttBrokerHost = MQTT_BROKER_HOST;
+            activeCreds.mqttBrokerPort = MQTT_BROKER_PORT;
+        }
+        serverClient.setApiKey(activeCreds.apiKey);
+        otaUpdater.setApiKey(activeCreds.apiKey);
+        mqttClient.configure(
+            activeCreds.mqttBrokerHost.c_str(),
+            activeCreds.mqttBrokerPort,
+            activeCreds.deviceId.c_str(),
+            activeCreds.apiKey.c_str()
+        );
+        mqttClient.setUpdateCallback(onUpdateNotification);
+        mqttClient.begin();
+    } else {
+        pairingMode = true;
+        if (strlen(PAIRING_TEMP_ID) > 0) {
+            Serial.printf("[Pairing] No credentials found; entering pairing mode with tempId='%s'\n",
+                          PAIRING_TEMP_ID);
+        } else {
+            pairingStopped = true;
+            Serial.println("[Pairing] No credentials in NVS/secrets.h and PAIRING_TEMP_ID is empty.");
+            Serial.println("[Pairing] Set PAIRING_TEMP_ID (or DEVICE_ID/DEVICE_API_KEY) in secrets.h.");
+        }
+    }
+}
+
 void setup() {
     Serial.begin(SERIAL_BAUD_RATE);
     delay(500);
 
     Serial.println();
     Serial.println("========================================");
-    Serial.println("ESP32 OTA Client - Stage 22");
+    Serial.println("ESP32 OTA Client - Stage 24");
     Serial.printf("Board:   %s\n", BOARD_NAME);
     Serial.printf("Version: %s\n", FIRMWARE_VERSION);
     Serial.printf("Server:  %s\n", SERVER_BASE_URL);
-    Serial.printf("MQTT:    %s:%u\n", MQTT_BROKER_HOST, MQTT_BROKER_PORT);
+    Serial.println("Type 'RESET_CREDS' over Serial to clear stored NVS credentials.");
     Serial.println("========================================");
 
-    mqttClient.setUpdateCallback(onUpdateNotification);
-    mqttClient.begin();
+    loadActiveCredentials();
 
     if (wifiManager.connect()) {
         serverClient.checkHealth();
@@ -104,6 +170,7 @@ void setup() {
 }
 
 void loop() {
+    handleSerialCommands();
     wifiManager.ensureConnected();
 
     if (!wifiManager.isConnected()) {
@@ -113,12 +180,49 @@ void loop() {
     }
 
     unsigned long now = millis();
-    if (!initialChecksDone || (now - lastServerCheckMs) >= SERVER_HEALTH_CHECK_INTERVAL_MS) {
-        if (!initialChecksDone) {
-            Serial.println("[WiFi] Connected after initial retry!");
-            wifiManager.printDiagnostics();
-            initialChecksDone = true;
+    if (!initialChecksDone) {
+        Serial.println("[WiFi] Connected after initial retry!");
+        wifiManager.printDiagnostics();
+        serverClient.checkHealth();
+        initialChecksDone = true;
+        lastServerCheckMs = now;
+    }
+
+    // --- Pairing mode ---
+    if (pairingMode) {
+        if (!pairingStopped
+            && (lastPairingAttemptMs == 0 || (now - lastPairingAttemptMs) >= PAIRING_RETRY_INTERVAL_MS)) {
+            lastPairingAttemptMs = now;
+            DeviceCredentials claimed;
+            bool permanentError = false;
+            if (serverClient.claimPairing(
+                    PAIRING_TEMP_ID,
+                    wifiManager.getMacAddress().c_str(),
+                    FIRMWARE_VERSION,
+                    claimed,
+                    permanentError)) {
+                if (claimed.mqttBrokerHost.isEmpty()) {
+                    claimed.mqttBrokerHost = MQTT_BROKER_HOST;
+                    claimed.mqttBrokerPort = MQTT_BROKER_PORT;
+                }
+                if (credentialStore.save(claimed)) {
+                    Serial.println("[Pairing] Credentials persisted to NVS. Rebooting into normal mode...");
+                    Serial.flush();
+                    delay(OTA_REBOOT_DELAY_MS);
+                    ESP.restart();
+                } else {
+                    pairingStopped = true;
+                }
+            } else if (permanentError) {
+                pairingStopped = true;
+            }
         }
+        delay(100);
+        return;
+    }
+
+    // --- Normal operation mode ---
+    if ((now - lastServerCheckMs) >= SERVER_HEALTH_CHECK_INTERVAL_MS) {
         serverClient.checkHealth();
         lastServerCheckMs = now;
     }

@@ -12,6 +12,10 @@ ServerClient::ServerClient(const char* baseUrl, const char* apiKey, int timeoutM
     }
 }
 
+void ServerClient::setApiKey(const String& apiKey) {
+    apiKey_ = apiKey;
+}
+
 bool ServerClient::hasApiKey() const {
     return apiKey_.length() > 0;
 }
@@ -115,5 +119,76 @@ bool ServerClient::checkForUpdate(UpdateNotification& outNotification, bool& out
     }
 
     outUpdateAvailable = true;
+    return true;
+}
+
+bool ServerClient::claimPairing(const char* tempId,
+                                const char* macAddress,
+                                const char* firmwareVersion,
+                                DeviceCredentials& outCreds,
+                                bool& outPermanentError) {
+    outPermanentError = false;
+
+    if (WiFi.status() != WL_CONNECTED) {
+        Serial.println("[Pairing] Skipping claim: WiFi not connected");
+        return false;
+    }
+
+    JsonDocument reqDoc;
+    reqDoc["tempId"] = tempId;
+    reqDoc["macAddress"] = macAddress;
+    reqDoc["currentFirmwareVersion"] = firmwareVersion;
+
+    String reqBody;
+    serializeJson(reqDoc, reqBody);
+
+    String url = buildUrl(SERVER_PAIRING_CLAIM_PATH);
+    HTTPClient http;
+    http.setTimeout(timeoutMs_);
+    http.begin(url);
+    http.addHeader("Content-Type", "application/json");
+
+    Serial.printf("[Pairing] POST %s (tempId=%s, mac=%s)\n",
+                  SERVER_PAIRING_CLAIM_PATH, tempId, macAddress);
+
+    int statusCode = http.POST(reqBody);
+    if (statusCode <= 0) {
+        Serial.printf("[Pairing] Request failed: %s\n", http.errorToString(statusCode).c_str());
+        http.end();
+        return false;
+    }
+
+    String respBody = http.getString();
+    http.end();
+    Serial.printf("[Pairing] HTTP %d: %s\n", statusCode, respBody.c_str());
+
+    if (statusCode == 400 || statusCode == 404 || statusCode == 409) {
+        Serial.println("[Pairing] Permanent error — stopping pairing retries. Verify tempId or device MAC.");
+        outPermanentError = true;
+        return false;
+    }
+
+    if (statusCode != HTTP_CODE_OK) {
+        return false;
+    }
+
+    JsonDocument respDoc;
+    DeserializationError err = deserializeJson(respDoc, respBody);
+    if (err) {
+        Serial.printf("[Pairing] Failed to parse claim response JSON: %s\n", err.c_str());
+        return false;
+    }
+
+    outCreds.deviceId = respDoc["deviceId"] | "";
+    outCreds.apiKey = respDoc["apiKey"] | "";
+    outCreds.mqttBrokerHost = respDoc["mqttBrokerHost"] | "";
+    outCreds.mqttBrokerPort = respDoc["mqttBrokerPort"] | static_cast<uint16_t>(1883);
+
+    if (!outCreds.isComplete()) {
+        Serial.println("[Pairing] WARNING: Claim response missing deviceId or apiKey");
+        return false;
+    }
+
+    Serial.printf("[Pairing] Claim succeeded! Assigned deviceId=%s\n", outCreds.deviceId.c_str());
     return true;
 }
