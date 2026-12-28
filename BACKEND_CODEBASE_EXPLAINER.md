@@ -394,7 +394,7 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
 - **Purpose:** Configures both outbound and inbound MQTT Spring Integration channels and adapters.
 - **Key Responsibilities:**
   - Guarded by `@ConditionalOnProperty(name = "app.mqtt.enabled", havingValue = "true", matchIfMissing = true)` so tests can disable broker connections cleanly.
-  - Configures `DefaultMqttPahoClientFactory` (`tcp://{broker-host}:{broker-port}`, auto-reconnect, `cleanSession = false` so queued QoS 1 inbound messages survive brief restarts).
+  - Configures `DefaultMqttPahoClientFactory` (`tcp://{broker-host}:{broker-port}`, auto-reconnect, `cleanSession = false` so queued QoS 1 inbound messages survive brief restarts, plus optional `app.mqtt.username` / `app.mqtt.password` credentials added in Stage 20).
   - Outbound: `mqttOutboundChannel` (`DirectChannel`) and `MqttPahoMessageHandler` (`async = true`, default QoS `1`, `retained = false`).
   - Inbound: `mqttInboundChannel` (`DirectChannel`), `MqttPahoMessageDrivenChannelAdapter` (client ID `${app.mqtt.client-id}-inbound`, subscribed to `ota/+/progress` and `ota/+/status`, QoS `1`), and `@ServiceActivator` routing to `MqttSubscriberService.handleInboundMessage(...)`.
 

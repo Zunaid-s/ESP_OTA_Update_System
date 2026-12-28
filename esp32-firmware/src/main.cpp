@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
 #include "config.h"
+#include "mqtt_client.h"
 #include "server_client.h"
 #include "wifi_manager.h"
 
@@ -23,8 +24,42 @@ static ServerClient serverClient(
     HTTP_TIMEOUT_MS
 );
 
+static OtaMqttClient mqttClient(
+    MQTT_BROKER_HOST,
+    MQTT_BROKER_PORT,
+    MQTT_USERNAME,
+    MQTT_PASSWORD,
+    DEVICE_ID,
+    DEVICE_API_KEY,
+    MQTT_RECONNECT_INTERVAL_MS
+);
+
 static unsigned long lastServerCheckMs = 0;
+static unsigned long lastMqttStatusMs = 0;
 static bool initialChecksDone = false;
+static bool wasMqttConnected = false;
+
+static void onUpdateNotification(const UpdateNotification& notification) {
+    Serial.println("========================================");
+    Serial.println("[OTA] Update notification received!");
+    Serial.printf("  Assignment ID: %s\n", notification.assignmentId.c_str());
+    Serial.printf("  Firmware ID:   %s\n", notification.firmwareImageId.c_str());
+    Serial.printf("  Version:       %s\n", notification.version.c_str());
+    Serial.printf("  Chip Type:     %s\n", notification.chipTypeName.c_str());
+    Serial.printf("  File Size:     %llu bytes\n", static_cast<unsigned long long>(notification.fileSize));
+    Serial.printf("  Checksum:      %s\n", notification.checksum.c_str());
+    Serial.printf("  Signature:     %s\n", notification.signature.c_str());
+    Serial.println("========================================");
+
+    if (notification.chipTypeName != BOARD_NAME) {
+        Serial.printf("[OTA] WARNING: Ignoring notification for board '%s' (this device is '%s')\n",
+                      notification.chipTypeName.c_str(), BOARD_NAME);
+        return;
+    }
+
+    // Stage 21 will trigger binary download, verification, and OTA partition flashing here.
+    Serial.println("[OTA] Board matches. Download & flashing will be wired in Stage 21.");
+}
 
 static void runServerChecks() {
     bool healthy = serverClient.checkHealth();
@@ -39,11 +74,15 @@ void setup() {
 
     Serial.println();
     Serial.println("========================================");
-    Serial.println("ESP32 OTA Client - Stage 19");
+    Serial.println("ESP32 OTA Client - Stage 20");
     Serial.printf("Board:   %s\n", BOARD_NAME);
     Serial.printf("Version: %s\n", FIRMWARE_VERSION);
     Serial.printf("Server:  %s\n", SERVER_BASE_URL);
+    Serial.printf("MQTT:    %s:%u\n", MQTT_BROKER_HOST, MQTT_BROKER_PORT);
     Serial.println("========================================");
+
+    mqttClient.setUpdateCallback(onUpdateNotification);
+    mqttClient.begin();
 
     if (wifiManager.connect()) {
         runServerChecks();
@@ -56,6 +95,7 @@ void loop() {
     wifiManager.ensureConnected();
 
     if (!wifiManager.isConnected()) {
+        wasMqttConnected = false;
         delay(100);
         return;
     }
@@ -70,6 +110,19 @@ void loop() {
         runServerChecks();
         lastServerCheckMs = now;
     }
+
+    mqttClient.loop();
+    bool mqttNowConnected = mqttClient.isConnected();
+    if (mqttNowConnected && (!wasMqttConnected || (now - lastMqttStatusMs) >= MQTT_STATUS_INTERVAL_MS)) {
+        mqttClient.publishStatus(
+            "ACTIVE",
+            wifiManager.getMacAddress().c_str(),
+            FIRMWARE_VERSION,
+            wifiManager.getRssi()
+        );
+        lastMqttStatusMs = now;
+    }
+    wasMqttConnected = mqttNowConnected;
 
     delay(50);
 }

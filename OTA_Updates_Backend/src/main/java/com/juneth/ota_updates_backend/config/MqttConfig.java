@@ -32,6 +32,12 @@ public class MqttConfig {
     @Value("${app.mqtt.qos:1}")
     private int defaultQos;
 
+    @Value("${app.mqtt.username:}")
+    private String mqttUsername;
+
+    @Value("${app.mqtt.password:}")
+    private String mqttPassword;
+
     @Bean
     public MqttPahoClientFactory mqttClientFactory() {
         DefaultMqttPahoClientFactory factory = new DefaultMqttPahoClientFactory();
@@ -39,6 +45,10 @@ public class MqttConfig {
         options.setServerURIs(new String[]{"tcp://" + brokerHost + ":" + brokerPort});
         options.setAutomaticReconnect(true);
         options.setCleanSession(false);
+        if (mqttUsername != null && !mqttUsername.isBlank()) {
+            options.setUserName(mqttUsername);
+            options.setPassword(mqttPassword != null ? mqttPassword.toCharArray() : new char[0]);
+        }
         factory.setConnectionOptions(options);
         return factory;
     }

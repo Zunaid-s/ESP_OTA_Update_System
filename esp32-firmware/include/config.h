@@ -1,7 +1,7 @@
 #pragma once
 
 // Firmware metadata
-#define FIRMWARE_VERSION "0.1.0-stage19"
+#define FIRMWARE_VERSION "0.2.0-stage20"
 #define BOARD_NAME "NodeMCU-32S"
 
 // Serial configuration
@@ -20,3 +20,10 @@
 #define SERVER_HEALTH_PATH "/actuator/health"
 #define SERVER_CHECK_UPDATE_PATH "/api/nodes/check-for-update"
 #define HEADER_DEVICE_API_KEY "X-Device-Api-Key"
+
+// MQTT configuration
+#define MQTT_BUFFER_SIZE 1024
+#define MQTT_KEEPALIVE_SEC 60
+#define MQTT_RECONNECT_INTERVAL_MS 5000
+#define MQTT_STATUS_INTERVAL_MS 60000
+#define MQTT_NOTIFY_QOS 1
