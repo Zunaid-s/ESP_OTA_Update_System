@@ -2,15 +2,19 @@ package com.juneth.ota_updates_backend.service;
 
 import com.juneth.ota_updates_backend.config.MqttTopics;
 import com.juneth.ota_updates_backend.dto.request.CreateUpdateAssignmentRequest;
+import com.juneth.ota_updates_backend.dto.request.RecordUpdateProgressRequest;
 import com.juneth.ota_updates_backend.entity.ChipType;
 import com.juneth.ota_updates_backend.entity.Device;
+import com.juneth.ota_updates_backend.entity.DeviceGroup;
 import com.juneth.ota_updates_backend.entity.FirmwareImage;
 import com.juneth.ota_updates_backend.entity.UpdateAssignment;
 import com.juneth.ota_updates_backend.entity.UpdateAssignmentTarget;
 import com.juneth.ota_updates_backend.enums.DeviceStatus;
 import com.juneth.ota_updates_backend.enums.UpdateAssignmentStatus;
 import com.juneth.ota_updates_backend.enums.UpdateHistoryStatus;
+import com.juneth.ota_updates_backend.exception.InvalidOperationException;
 import com.juneth.ota_updates_backend.repository.ChipTypeRepository;
+import com.juneth.ota_updates_backend.repository.DeviceGroupRepository;
 import com.juneth.ota_updates_backend.repository.DeviceRepository;
 import com.juneth.ota_updates_backend.repository.FirmwareImageRepository;
 import com.juneth.ota_updates_backend.repository.UpdateAssignmentRepository;
@@ -27,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @Transactional
@@ -37,10 +42,16 @@ class MqttInboundIntegrationTest {
     private MqttSubscriberService mqttSubscriberService;
 
     @Autowired
+    private UpdateHistoryService updateHistoryService;
+
+    @Autowired
     private UpdateAssignmentService updateAssignmentService;
 
     @Autowired
     private ChipTypeRepository chipTypeRepository;
+
+    @Autowired
+    private DeviceGroupRepository deviceGroupRepository;
 
     @Autowired
     private DeviceRepository deviceRepository;
@@ -171,5 +182,168 @@ class MqttInboundIntegrationTest {
         assertThat(updateAssignmentRepository.findById(assignmentId).orElseThrow().getStatus())
                 .isEqualTo(UpdateAssignmentStatus.PENDING);
         assertThat(historyRepository.findByUpdateAssignmentIdOrderByCreatedAtDesc(assignmentId)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Rejects progress for non-target device or mismatched firmware image")
+    void shouldRejectNonTargetAndMismatchedFirmware() {
+        ChipType chipType = device.getChipType();
+        Device outsider = deviceRepository.saveAndFlush(Device.builder()
+                .name("Outsider")
+                .chipType(chipType)
+                .macAddress(randomMac())
+                .apiKey("outsider-key-" + UUID.randomUUID())
+                .status(DeviceStatus.PAIRED)
+                .build());
+
+        RecordUpdateProgressRequest nonTargetReq = RecordUpdateProgressRequest.builder()
+                .assignmentId(assignmentId)
+                .firmwareImageId(firmware.getId())
+                .status(UpdateHistoryStatus.STARTED)
+                .build();
+
+        assertThatThrownBy(() -> updateHistoryService.recordProgress(nonTargetReq, outsider))
+                .isInstanceOf(InvalidOperationException.class)
+                .hasMessageContaining("not a target");
+
+        FirmwareImage otherFirmware = firmwareImageRepository.saveAndFlush(FirmwareImage.builder()
+                .version("other-" + UUID.randomUUID().toString().substring(0, 8))
+                .chipType(chipType)
+                .fileName("other.bin")
+                .filePath("/tmp/other.bin")
+                .fileSize(1024L)
+                .checksum("d".repeat(64))
+                .signature("SIGNED")
+                .isGeneric(false)
+                .build());
+
+        RecordUpdateProgressRequest mismatchReq = RecordUpdateProgressRequest.builder()
+                .assignmentId(assignmentId)
+                .firmwareImageId(otherFirmware.getId())
+                .status(UpdateHistoryStatus.STARTED)
+                .build();
+
+        assertThatThrownBy(() -> updateHistoryService.recordProgress(mismatchReq, device))
+                .isInstanceOf(InvalidOperationException.class)
+                .hasMessageContaining("does not match assignment");
+    }
+
+    @Test
+    @DisplayName("Rejects open session switch across assignments unless STARTED with abandonPrevious=true")
+    void shouldRejectCrossAssignmentMutationWithoutAbandonPrevious() {
+        // Start assignment A
+        updateHistoryService.recordProgress(RecordUpdateProgressRequest.builder()
+                .assignmentId(assignmentId)
+                .firmwareImageId(firmware.getId())
+                .status(UpdateHistoryStatus.STARTED)
+                .build(), device);
+
+        // Create a second assignment B (simulate another target on a separate group)
+        DeviceGroup secondGroup = deviceGroupRepository.saveAndFlush(DeviceGroup.builder()
+                .name("Switch-Group-" + UUID.randomUUID().toString().substring(0, 8))
+                .description("test")
+                .build());
+        UpdateAssignment assignmentB = updateAssignmentRepository.saveAndFlush(UpdateAssignment.builder()
+                .deviceGroup(secondGroup)
+                .firmwareImage(firmware)
+                .status(UpdateAssignmentStatus.PENDING)
+                .build());
+        targetRepository.saveAndFlush(UpdateAssignmentTarget.builder()
+                .updateAssignment(assignmentB)
+                .device(device)
+                .chipTypeName(device.getChipType().getName())
+                .build());
+
+        // Attempting DOWNLOADING for B while A is open must fail
+        RecordUpdateProgressRequest crossReq = RecordUpdateProgressRequest.builder()
+                .assignmentId(assignmentB.getId())
+                .firmwareImageId(firmware.getId())
+                .status(UpdateHistoryStatus.DOWNLOADING)
+                .build();
+
+        assertThatThrownBy(() -> updateHistoryService.recordProgress(crossReq, device))
+                .isInstanceOf(InvalidOperationException.class)
+                .hasMessageContaining("abandonPrevious=true");
+
+        // Sending STARTED with abandonPrevious=true cleanly closes A and starts B
+        updateHistoryService.recordProgress(RecordUpdateProgressRequest.builder()
+                .assignmentId(assignmentB.getId())
+                .firmwareImageId(firmware.getId())
+                .status(UpdateHistoryStatus.STARTED)
+                .abandonPrevious(true)
+                .build(), device);
+
+        assertThat(updateAssignmentRepository.findById(assignmentId).orElseThrow().getStatus())
+                .isEqualTo(UpdateAssignmentStatus.FAILED);
+        assertThat(updateAssignmentRepository.findById(assignmentB.getId()).orElseThrow().getStatus())
+                .isEqualTo(UpdateAssignmentStatus.IN_PROGRESS);
+    }
+
+    @Test
+    @DisplayName("check-for-update uses frozen targets and skips already-SUCCEEDED nodes on retry")
+    void shouldRespectFrozenTargetsAndSkipSucceededOnRetry() {
+        ChipType chipType = device.getChipType();
+        DeviceGroup group = deviceGroupRepository.saveAndFlush(DeviceGroup.builder()
+                .name("Frozen-Group-" + UUID.randomUUID().toString().substring(0, 8))
+                .description("test")
+                .build());
+
+        Device member1 = deviceRepository.saveAndFlush(Device.builder()
+                .name("Member-1")
+                .chipType(chipType)
+                .macAddress(randomMac())
+                .apiKey("m1-" + UUID.randomUUID())
+                .status(DeviceStatus.PAIRED)
+                .build());
+        member1.getDeviceGroups().add(group);
+        deviceRepository.saveAndFlush(member1);
+
+        Device member2 = deviceRepository.saveAndFlush(Device.builder()
+                .name("Member-2")
+                .chipType(chipType)
+                .macAddress(randomMac())
+                .apiKey("m2-" + UUID.randomUUID())
+                .status(DeviceStatus.PAIRED)
+                .build());
+        member2.getDeviceGroups().add(group);
+        deviceRepository.saveAndFlush(member2);
+
+        UUID groupAssignmentId = updateAssignmentService.createAssignment(CreateUpdateAssignmentRequest.builder()
+                .groupId(group.getId())
+                .firmwareImageId(firmware.getId())
+                .build()).id();
+
+        // Late joiner added after snapshot must NOT see the update
+        Device lateJoiner = deviceRepository.saveAndFlush(Device.builder()
+                .name("Late-Joiner")
+                .chipType(chipType)
+                .macAddress(randomMac())
+                .apiKey("late-" + UUID.randomUUID())
+                .status(DeviceStatus.PAIRED)
+                .build());
+        lateJoiner.getDeviceGroups().add(group);
+        deviceRepository.saveAndFlush(lateJoiner);
+
+        assertThat(updateAssignmentService.checkForUpdate(lateJoiner).updateAvailable()).isFalse();
+
+        // member1 succeeds; member2 fails -> PARTIALLY_COMPLETED
+        for (UpdateHistoryStatus s : new UpdateHistoryStatus[]{
+                UpdateHistoryStatus.STARTED, UpdateHistoryStatus.DOWNLOADING,
+                UpdateHistoryStatus.DOWNLOADED, UpdateHistoryStatus.APPLYING, UpdateHistoryStatus.SUCCESS}) {
+            updateHistoryService.recordProgress(RecordUpdateProgressRequest.builder()
+                    .assignmentId(groupAssignmentId).firmwareImageId(firmware.getId()).status(s).build(), member1);
+        }
+        updateHistoryService.recordProgress(RecordUpdateProgressRequest.builder()
+                .assignmentId(groupAssignmentId).firmwareImageId(firmware.getId()).status(UpdateHistoryStatus.STARTED).build(), member2);
+        updateHistoryService.recordProgress(RecordUpdateProgressRequest.builder()
+                .assignmentId(groupAssignmentId).firmwareImageId(firmware.getId()).status(UpdateHistoryStatus.FAILED).build(), member2);
+
+        assertThat(updateAssignmentRepository.findById(groupAssignmentId).orElseThrow().getStatus())
+                .isEqualTo(UpdateAssignmentStatus.PARTIALLY_COMPLETED);
+
+        // Retry re-arms to PENDING: member2 sees the update, already-succeeded member1 does not
+        updateHistoryService.retryFailed(groupAssignmentId);
+        assertThat(updateAssignmentService.checkForUpdate(member1).updateAvailable()).isFalse();
+        assertThat(updateAssignmentService.checkForUpdate(member2).updateAvailable()).isTrue();
     }
 }

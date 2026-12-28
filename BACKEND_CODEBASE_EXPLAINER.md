@@ -219,7 +219,7 @@ Spring Data JPA interfaces providing automated CRUD operations, derived query me
 - `findByDeviceIdAndStatus(...)` & `findByDeviceGroupIdAndStatus(...)`: Filter assignments by status.
 - `findFirstByDeviceIdAndStatusOrderByCreatedAtDesc(...)`: Most recent assignment for a device.
 - `findFirstByDeviceGroupIdAndStatusOrderByCreatedAtDesc(...)`: Most recent assignment for a group.
-- `findPendingAssignmentsForDeviceAndChipType(UUID deviceId, UUID chipTypeId, UpdateAssignmentStatus status)`: JPQL query returning assignments targeting a device directly or via group memberships, matching `chipTypeId`, status, and excluding archived firmware (`ua.firmwareImage.archived = false`), ordered newest first *(Stage 15)*.
+- `findPendingAssignmentsForDeviceAndChipType(UUID deviceId, UUID chipTypeId, UpdateAssignmentStatus status)`: JPQL query returning assignments matching `chipTypeId`, non-archived firmware, and status. Respects frozen `update_assignment_targets` rows (excluding late joiners and already-`SUCCESS` targets) with a fallback to direct/group membership for legacy rows without target snapshots, ordered newest first *(Stages 15–16)*.
 - `findActiveAssignmentsForDevice(UUID deviceId, UpdateAssignmentStatus status)`: Custom JPQL query that queries assignments targeted either **directly at the device** OR **at any group the device belongs to**.
 - `existsByFirmwareImageId(UUID firmwareImageId)`: Checks if any assignments reference this firmware image.
 - `existsByFirmwareImageIdAndStatus(UUID firmwareImageId, UpdateAssignmentStatus status)`: Checks if any active (e.g. `PENDING`, `IN_PROGRESS`) assignments reference this firmware image.
@@ -393,7 +393,7 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
 - **Purpose:** Configures both outbound and inbound MQTT Spring Integration channels and adapters.
 - **Key Responsibilities:**
   - Guarded by `@ConditionalOnProperty(name = "app.mqtt.enabled", havingValue = "true", matchIfMissing = true)` so tests can disable broker connections cleanly.
-  - Configures `DefaultMqttPahoClientFactory` (`tcp://{broker-host}:{broker-port}`, auto-reconnect, clean session).
+  - Configures `DefaultMqttPahoClientFactory` (`tcp://{broker-host}:{broker-port}`, auto-reconnect, `cleanSession = false` so queued QoS 1 inbound messages survive brief restarts).
   - Outbound: `mqttOutboundChannel` (`DirectChannel`) and `MqttPahoMessageHandler` (`async = true`, default QoS `1`, `retained = false`).
   - Inbound: `mqttInboundChannel` (`DirectChannel`), `MqttPahoMessageDrivenChannelAdapter` (client ID `${app.mqtt.client-id}-inbound`, subscribed to `ota/+/progress` and `ota/+/status`, QoS `1`), and `@ServiceActivator` routing to `MqttSubscriberService.handleInboundMessage(...)`.
 
@@ -503,15 +503,15 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `getByDevice(UUID)`: Lists history entries for a device, newest-first.
   - `getByAssignment(UUID)`: Lists history entries linked to an assignment, newest-first.
   - `recordProgress(RecordUpdateProgressRequest, Device)`:
-    - Resolves `UpdateAssignment` and `FirmwareImage` by ID (404 if missing).
+    - Validates `assignmentId`, `firmwareImageId`, and `status` are non-null, verifies `firmwareImageId` matches the assignment's firmware, and verifies the reporting `device` is an expected target of the assignment (against `update_assignment_targets`, with legacy direct/group fallback when no snapshot rows exist).
     - Checks for the device's most recent non-terminal history row.
-    - If an open row exists and `status == STARTED` with `abandonPrevious=true`, closes the old row as `FAILED` (`"interrupted — node restarted mid-update"`) and opens a new `STARTED` row.
-    - Otherwise enforces strict progression: `STARTED → DOWNLOADING → DOWNLOADED → APPLYING → SUCCESS / FAILED / ROLLED_BACK` (throwing `InvalidOperationException` on invalid jumps or backward transitions).
+    - If an open row exists and `status == STARTED` with `abandonPrevious=true`, closes the old row as `FAILED` (`"interrupted — node restarted mid-update"`), updates the previous assignment's target/status if switching assignments, and opens a new `STARTED` row.
+    - Otherwise rejects cross-assignment updates (`open.assignment != request.assignment`) and enforces strict progression: `STARTED → DOWNLOADING → DOWNLOADED → APPLYING → SUCCESS / FAILED / ROLLED_BACK`.
     - If no open row exists, requires the initial report to be `STARTED`.
     - Sets `completedAt` on terminal statuses, **updates `UpdateAssignmentTarget.lastReportedStatus`**, and recalculates the parent assignment status via `updateAssignmentStatus(...)` *(Stage 16)*.
     - On `SUCCESS`, updates `device.currentFirmwareVersion` (preferring `newVersion`, falling back to `firmwareImage.getVersion()`) and `device.lastSeenAt` *(Stage 16)*.
   - `getAssignmentOutcome(UUID)`: Builds `AssignmentOutcomeResponse` from frozen `UpdateAssignmentTarget` rows and latest `UpdateHistory` entries, including `deviceArchived` flags and offering settlement options (`RETRY_FAILED`, `LEAVE_AS_IS`, `UPDATE_INDIVIDUALLY`) when status is `PARTIALLY_COMPLETED`.
-  - `retryFailed(UUID)`: Re-arms a `FAILED` or `PARTIALLY_COMPLETED` assignment back to `PENDING` and returns its updated outcome.
+  - `retryFailed(UUID)`: Re-arms a `FAILED` or `PARTIALLY_COMPLETED` assignment back to `PENDING` and re-publishes MQTT notifications (after commit) only to non-`SUCCESS`, non-archived target devices.
   - `settleAssignment(UUID, String action)`: Settles a `PARTIALLY_COMPLETED` assignment (`LEAVE_AS_IS` retains current state; `UPDATE_INDIVIDUALLY` transitions status to `COMPLETED`; other actions throw `InvalidOperationException`).
 
 ---
@@ -569,6 +569,9 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `POST /api/update-assignments` — Creates a new update assignment for an individual device or device group (201 Created). Validates XOR target (`deviceId` XOR `groupId` via `@AssertTrue` in `CreateUpdateAssignmentRequest`), chip type compatibility between device and firmware, and blocks creation if the target device/group already has a `PENDING` or `IN_PROGRESS` assignment. Returns 400 Bad Request for validation failures (both/neither target specified, chip type mismatch). Returns `UpdateAssignmentResponse` with target device/group name, firmware version, and assignment status.
   - `GET /api/update-assignments` — Lists all update assignments (200 OK).
   - `GET /api/update-assignments/{id}` — Retrieves a specific assignment by UUID (200 OK) or 404 Not Found. Returns `UpdateAssignmentResponse` with target device/group names, firmware version, chip type name, and status.
+  - `GET /api/update-assignments/by-group/{groupId}` — Lists all assignments targeting a group, newest first (200 OK).
+  - `GET /api/update-assignments/by-device/{deviceId}` — Lists all assignments reaching a device directly or via any group, newest first (200 OK).
+  - `DELETE /api/update-assignments/{id}` — Cancels a `PENDING` assignment (status set to `CANCELLED`, row kept for audit; 400 Bad Request if not `PENDING`).
 
 ### `NodeUpdateController.java` *(Stages 13 & 15)*
 - **Base Path:** `/api/nodes`

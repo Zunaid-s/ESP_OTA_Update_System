@@ -52,6 +52,7 @@ public class DeviceGroup {
     private LocalDateTime updatedAt;
 
     @Column(nullable = false)
+    @Builder.Default
     private boolean archived = false;
 
     @ManyToMany(mappedBy = "deviceGroups")

@@ -38,7 +38,7 @@ public class MqttConfig {
         MqttConnectOptions options = new MqttConnectOptions();
         options.setServerURIs(new String[]{"tcp://" + brokerHost + ":" + brokerPort});
         options.setAutomaticReconnect(true);
-        options.setCleanSession(true);
+        options.setCleanSession(false);
         factory.setConnectionOptions(options);
         return factory;
     }

@@ -93,10 +93,25 @@ public interface UpdateAssignmentRepository extends JpaRepository<UpdateAssignme
         LEFT JOIN ua.device d
         LEFT JOIN ua.deviceGroup dg
         LEFT JOIN dg.devices dgm
-        WHERE (d.id = :deviceId OR dgm.id = :deviceId)
-          AND ua.firmwareImage.chipType.id = :chipTypeId
+        WHERE ua.firmwareImage.chipType.id = :chipTypeId
           AND ua.firmwareImage.archived = false
           AND ua.status = :status
+          AND (
+              EXISTS (
+                  SELECT 1 FROM UpdateAssignmentTarget t
+                  WHERE t.updateAssignment = ua
+                    AND t.device.id = :deviceId
+                    AND (t.lastReportedStatus IS NULL
+                         OR t.lastReportedStatus <> com.juneth.ota_updates_backend.enums.UpdateHistoryStatus.SUCCESS)
+              )
+              OR (
+                  NOT EXISTS (
+                      SELECT 1 FROM UpdateAssignmentTarget tAll
+                      WHERE tAll.updateAssignment = ua
+                  )
+                  AND (d.id = :deviceId OR dgm.id = :deviceId)
+              )
+          )
         ORDER BY ua.createdAt DESC
     """)
     List<UpdateAssignment> findPendingAssignmentsForDeviceAndChipType(

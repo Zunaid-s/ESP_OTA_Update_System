@@ -12,9 +12,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.integration.mqtt.support.MqttHeaders;
 import org.springframework.messaging.Message;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -41,7 +41,9 @@ public class MqttSubscriberService {
     public void handleInboundMessage(Message<?> message) {
         String topic = message.getHeaders().get(MqttHeaders.RECEIVED_TOPIC, String.class);
         Object rawPayload = message.getPayload();
-        String payload = rawPayload instanceof byte[] bytes ? new String(bytes) : String.valueOf(rawPayload);
+        String payload = rawPayload instanceof byte[] bytes
+                ? new String(bytes, StandardCharsets.UTF_8)
+                : String.valueOf(rawPayload);
 
         if (MqttTopics.isProgressTopic(topic)) {
             handleProgressMessage(topic, payload);
@@ -67,6 +69,10 @@ public class MqttSubscriberService {
             log.warn("Ignoring malformed MQTT progress payload on topic '{}': {}", topic, ex.getMessage());
             return;
         }
+        if (progress == null) {
+            log.warn("Ignoring empty/null MQTT progress payload on topic '{}'", topic);
+            return;
+        }
 
         Device device = authenticateDevice(deviceId, progress.apiKey(), topic);
         if (device == null) {
@@ -84,7 +90,6 @@ public class MqttSubscriberService {
         }
     }
 
-    @Transactional
     public void handleStatusMessage(String topic, String jsonPayload) {
         Optional<UUID> deviceIdOpt = MqttTopics.extractDeviceId(topic);
         if (deviceIdOpt.isEmpty()) {
@@ -98,6 +103,10 @@ public class MqttSubscriberService {
             statusMessage = objectMapper.readValue(jsonPayload, MqttStatusMessage.class);
         } catch (Exception ex) {
             log.warn("Ignoring malformed MQTT status payload on topic '{}': {}", topic, ex.getMessage());
+            return;
+        }
+        if (statusMessage == null) {
+            log.warn("Ignoring empty/null MQTT status payload on topic '{}'", topic);
             return;
         }
 

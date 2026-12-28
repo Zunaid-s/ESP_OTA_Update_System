@@ -133,6 +133,14 @@ class MqttSubscriberServiceTest {
                 MqttTopics.deviceProgress(deviceId), "{not valid json"))
                 .doesNotThrowAnyException();
 
+        assertThatCode(() -> subscriberService.handleProgressMessage(
+                MqttTopics.deviceProgress(deviceId), "null"))
+                .doesNotThrowAnyException();
+
+        assertThatCode(() -> subscriberService.handleStatusMessage(
+                MqttTopics.deviceStatus(deviceId), "null"))
+                .doesNotThrowAnyException();
+
         device.setArchived(false);
         when(updateHistoryService.recordProgress(any(), eq(device)))
                 .thenThrow(new InvalidOperationException("Invalid transition"));

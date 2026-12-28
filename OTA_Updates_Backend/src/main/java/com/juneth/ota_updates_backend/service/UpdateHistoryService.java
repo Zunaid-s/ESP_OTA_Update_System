@@ -3,6 +3,7 @@ package com.juneth.ota_updates_backend.service;
 import com.juneth.ota_updates_backend.dto.request.RecordUpdateProgressRequest;
 import com.juneth.ota_updates_backend.dto.response.AssignmentOutcomeResponse;
 import com.juneth.ota_updates_backend.dto.response.UpdateHistoryResponse;
+import com.juneth.ota_updates_backend.dto.response.UpdateNotificationPayload;
 import com.juneth.ota_updates_backend.entity.*;
 import com.juneth.ota_updates_backend.enums.UpdateAssignmentStatus;
 import com.juneth.ota_updates_backend.enums.UpdateHistoryStatus;
@@ -14,6 +15,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -23,16 +26,13 @@ import java.util.*;
 @Slf4j
 public class UpdateHistoryService {
 
-    private static final List<UpdateHistoryStatus> OPEN_STATUSES =
-            List.of(UpdateHistoryStatus.STARTED, UpdateHistoryStatus.DOWNLOADING,
-                    UpdateHistoryStatus.DOWNLOADED, UpdateHistoryStatus.APPLYING);
-
     private final UpdateHistoryRepository historyRepository;
     private final UpdateAssignmentRepository assignmentRepository;
     private final UpdateAssignmentTargetRepository targetRepository;
     private final FirmwareImageRepository firmwareImageRepository;
     private final DeviceRepository deviceRepository;
     private final UpdateHistoryMapper historyMapper;
+    private final MqttPublisherService mqttPublisherService;
 
     @Transactional(readOnly = true)
     public Device resolveDevice(String apiKey) {
@@ -88,6 +88,14 @@ public class UpdateHistoryService {
         FirmwareImage firmwareImage = firmwareImageRepository.findById(request.firmwareImageId())
                 .orElseThrow(() -> new ResourceNotFoundException("FirmwareImage", request.firmwareImageId()));
 
+        if (!assignment.getFirmwareImage().getId().equals(firmwareImage.getId())) {
+            throw new InvalidOperationException(
+                    "Firmware image " + firmwareImage.getId() + " does not match assignment "
+                            + assignment.getId() + "'s firmware image " + assignment.getFirmwareImage().getId());
+        }
+
+        verifyDeviceIsTarget(assignment, device);
+
         // Find the device's most recent non-terminal history row, if any
         List<UpdateHistory> openRows = historyRepository.findByDeviceIdOrderByCreatedAtDesc(device.getId());
         UpdateHistory open = null;
@@ -119,6 +127,15 @@ public class UpdateHistoryService {
                 newHistory.setStatus(UpdateHistoryStatus.STARTED);
                 saved = historyRepository.save(newHistory);
             } else {
+                if (open.getUpdateAssignment() == null
+                        || !open.getUpdateAssignment().getId().equals(assignment.getId())) {
+                    UUID openAssignmentId = open.getUpdateAssignment() != null
+                            ? open.getUpdateAssignment().getId() : null;
+                    throw new InvalidOperationException(
+                            "Device '" + device.getName() + "' has an open update session for assignment "
+                                    + openAssignmentId + ". Finish it or send STARTED with abandonPrevious=true "
+                                    + "before reporting for assignment " + assignment.getId() + ".");
+                }
                 validateTransition(open.getStatus(), request.status());
                 open.setStatus(request.status());
                 if (request.errorMessage() != null) {
@@ -242,6 +259,27 @@ public class UpdateHistoryService {
         assignmentRepository.save(assignment);
         log.info("Re-armed assignment {} to PENDING for retry", assignmentId);
 
+        List<UUID> retryDeviceIds = targetRepository.findByUpdateAssignmentId(assignmentId).stream()
+                .filter(target -> target.getLastReportedStatus() != UpdateHistoryStatus.SUCCESS)
+                .map(UpdateAssignmentTarget::getDevice)
+                .filter(d -> d != null && !d.isArchived())
+                .map(Device::getId)
+                .toList();
+
+        if (!retryDeviceIds.isEmpty()) {
+            UpdateNotificationPayload payload = mqttPublisherService.buildPayload(assignment);
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        mqttPublisherService.publishToDevices(retryDeviceIds, payload);
+                    }
+                });
+            } else {
+                mqttPublisherService.publishToDevices(retryDeviceIds, payload);
+            }
+        }
+
         return getAssignmentOutcome(assignmentId);
     }
 
@@ -269,18 +307,35 @@ public class UpdateHistoryService {
 
     // --- Helpers ---
 
+    private void verifyDeviceIsTarget(UpdateAssignment assignment, Device device) {
+        if (targetRepository.countByUpdateAssignmentId(assignment.getId()) > 0) {
+            if (targetRepository.findByUpdateAssignmentIdAndDeviceId(assignment.getId(), device.getId()).isEmpty()) {
+                throw new InvalidOperationException(
+                        "Device '" + device.getName() + "' is not a target of assignment " + assignment.getId());
+            }
+            return;
+        }
+
+        // Legacy fallback for assignments created before target snapshotting
+        boolean matchesDirect = assignment.getDevice() != null
+                && assignment.getDevice().getId().equals(device.getId());
+        boolean matchesGroup = assignment.getDeviceGroup() != null
+                && device.getDeviceGroups().stream()
+                .anyMatch(g -> g.getId().equals(assignment.getDeviceGroup().getId()))
+                && device.getChipType().getId().equals(assignment.getFirmwareImage().getChipType().getId());
+
+        if (!matchesDirect && !matchesGroup) {
+            throw new InvalidOperationException(
+                    "Device '" + device.getName() + "' is not a target of assignment " + assignment.getId());
+        }
+    }
+
     private void updateTargetStatus(UUID assignmentId, UUID deviceId, UpdateHistoryStatus status) {
         targetRepository.findByUpdateAssignmentIdAndDeviceId(assignmentId, deviceId)
                 .ifPresent(target -> {
                     target.setLastReportedStatus(status);
                     targetRepository.save(target);
                 });
-    }
-
-    private UpdateHistory createHistoryEntity(
-            RecordUpdateProgressRequest request, Device device,
-            UpdateAssignment assignment, FirmwareImage firmwareImage) {
-        return historyMapper.toEntity(request, device, assignment, firmwareImage);
     }
 
     private void validateTransition(UpdateHistoryStatus current, UpdateHistoryStatus next) {

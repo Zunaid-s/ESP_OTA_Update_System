@@ -58,6 +58,7 @@ public class FirmwareImage {
     private Boolean isGeneric;
 
     @Column(nullable = false)
+    @Builder.Default
     private boolean archived = false;
 
     private String description;

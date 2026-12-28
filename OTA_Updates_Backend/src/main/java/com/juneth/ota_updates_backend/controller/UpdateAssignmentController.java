@@ -35,4 +35,19 @@ public class UpdateAssignmentController {
     public ResponseEntity<UpdateAssignmentResponse> getById(@PathVariable UUID id) {
         return ResponseEntity.ok(updateAssignmentService.getById(id));
     }
+
+    @GetMapping("/by-group/{groupId}")
+    public ResponseEntity<List<UpdateAssignmentResponse>> getByGroup(@PathVariable UUID groupId) {
+        return ResponseEntity.ok(updateAssignmentService.getByGroup(groupId));
+    }
+
+    @GetMapping("/by-device/{deviceId}")
+    public ResponseEntity<List<UpdateAssignmentResponse>> getByDevice(@PathVariable UUID deviceId) {
+        return ResponseEntity.ok(updateAssignmentService.getByDevice(deviceId));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<UpdateAssignmentResponse> cancelAssignment(@PathVariable UUID id) {
+        return ResponseEntity.ok(updateAssignmentService.cancelAssignment(id));
+    }
 }

@@ -30,6 +30,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -322,5 +323,32 @@ class UpdateAssignmentControllerTest {
         mockMvc.perform(get("/api/update-assignments"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(3))));
+    }
+
+    @Test
+    @DisplayName("Should list assignments by group and by device, and cancel PENDING assignments")
+    void shouldGetByGroupByDeviceAndCancelPending() throws Exception {
+        UpdateAssignment groupAssignment = updateAssignmentRepository.saveAndFlush(
+                updateAssignmentMapper.toEntity(null, deviceGroup, firmwareImage));
+
+        mockMvc.perform(get("/api/update-assignments/by-group/{groupId}", deviceGroup.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", hasItem(groupAssignment.getId().toString())));
+
+        mockMvc.perform(get("/api/update-assignments/by-device/{deviceId}", device.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", hasItem(groupAssignment.getId().toString())));
+
+        mockMvc.perform(delete("/api/update-assignments/{id}", groupAssignment.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("CANCELLED")));
+
+        UpdateAssignment inProgress = updateAssignmentMapper.toEntity(device, null, firmwareImage);
+        inProgress.setStatus(UpdateAssignmentStatus.IN_PROGRESS);
+        inProgress = updateAssignmentRepository.saveAndFlush(inProgress);
+
+        mockMvc.perform(delete("/api/update-assignments/{id}", inProgress.getId()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("Only PENDING")));
     }
 }

@@ -60,6 +60,7 @@ public class Device {
     private DeviceStatus status = DeviceStatus.PAIRED;
 
     @Column(nullable = false)
+    @Builder.Default
     private boolean archived = false;
 
     private LocalDateTime lastSeenAt;
