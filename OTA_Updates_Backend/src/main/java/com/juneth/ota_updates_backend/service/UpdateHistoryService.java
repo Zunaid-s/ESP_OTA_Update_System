@@ -16,10 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 
 @Service
 @RequiredArgsConstructor
@@ -92,9 +89,8 @@ public class UpdateHistoryService {
         }
 
         if (open != null) {
-            // An open row exists
+            // If new status is STARTED and abandonPrevious is true, close old row as FAILED
             if (request.status() == UpdateHistoryStatus.STARTED && request.isAbandonPrevious()) {
-                // Close the old row as FAILED
                 open.setStatus(UpdateHistoryStatus.FAILED);
                 open.setErrorMessage("interrupted — node restarted mid-update");
                 open.setCompletedAt(LocalDateTime.now());
@@ -249,11 +245,7 @@ public class UpdateHistoryService {
     private UpdateHistory createHistoryEntity(
             RecordUpdateProgressRequest request, Device device,
             UpdateAssignment assignment, FirmwareImage firmwareImage) {
-
-        UpdateHistory history = historyMapper.toEntity(request, device, assignment, firmwareImage);
-        history.setStartedAt(LocalDateTime.now());
-        history.setStatus(request.status());
-        return history;
+        return historyMapper.toEntity(request, device, assignment, firmwareImage);
     }
 
     private void validateTransition(UpdateHistoryStatus current, UpdateHistoryStatus next) {

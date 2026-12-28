@@ -23,11 +23,13 @@ services:
     container_name: ota-mosquitto
     ports:
       - "1883:1883"
+      - "9883:9883"
     volumes:
       - ./mosquitto/config:/mosquitto/config
       - ./mosquitto/data:/mosquitto/data
     environment:
       - MOSQUITTO_PERSISTENCE=true
+      - ALLOW_ANONYMOUS=true
 
 volumes:
   pg_data:

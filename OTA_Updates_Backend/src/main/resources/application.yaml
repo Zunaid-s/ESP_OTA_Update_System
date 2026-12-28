@@ -3,6 +3,7 @@ spring:
     name: OTA_Updates_Backend
   datasource:
     url: jdbc:postgresql://localhost:5432/ota_updates_db
+#     url: postgres://ota_user:ota_password@localhost:5432/ota_updates_db
     username: ota_user
     password: ota_password
     driver-class-name: org.postgresql.Driver
@@ -25,7 +26,10 @@ app:
   firmware:
     storage-path: ./firmware-storage
   mqtt:
+    enabled: true
     broker-host: localhost
     broker-port: 1883
+    client-id: ota-updates-backend
+    qos: 1
   signing:
     key-env-var: OTA_SIGNING_KEY

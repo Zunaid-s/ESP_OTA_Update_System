@@ -2,12 +2,15 @@ package com.juneth.ota_updates_backend.service;
 
 import com.juneth.ota_updates_backend.dto.request.CreateUpdateAssignmentRequest;
 import com.juneth.ota_updates_backend.dto.response.AssignmentConflictResponse;
+import com.juneth.ota_updates_backend.dto.response.CheckForUpdateResponse;
 import com.juneth.ota_updates_backend.dto.response.UpdateAssignmentResponse;
+import com.juneth.ota_updates_backend.dto.response.UpdateNotificationPayload;
 import com.juneth.ota_updates_backend.entity.ChipType;
 import com.juneth.ota_updates_backend.entity.Device;
 import com.juneth.ota_updates_backend.entity.DeviceGroup;
 import com.juneth.ota_updates_backend.entity.FirmwareImage;
 import com.juneth.ota_updates_backend.entity.UpdateAssignment;
+import com.juneth.ota_updates_backend.entity.UpdateAssignmentTarget;
 import com.juneth.ota_updates_backend.enums.UpdateAssignmentStatus;
 import com.juneth.ota_updates_backend.exception.AssignmentConflictException;
 import com.juneth.ota_updates_backend.exception.InvalidOperationException;
@@ -17,12 +20,16 @@ import com.juneth.ota_updates_backend.repository.DeviceGroupRepository;
 import com.juneth.ota_updates_backend.repository.DeviceRepository;
 import com.juneth.ota_updates_backend.repository.FirmwareImageRepository;
 import com.juneth.ota_updates_backend.repository.UpdateAssignmentRepository;
+import com.juneth.ota_updates_backend.repository.UpdateAssignmentTargetRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,10 +49,12 @@ public class UpdateAssignmentService {
             List.of(UpdateAssignmentStatus.PENDING, UpdateAssignmentStatus.IN_PROGRESS);
 
     private final UpdateAssignmentRepository updateAssignmentRepository;
+    private final UpdateAssignmentTargetRepository updateAssignmentTargetRepository;
     private final UpdateAssignmentMapper updateAssignmentMapper;
     private final FirmwareImageRepository firmwareImageRepository;
     private final DeviceRepository deviceRepository;
     private final DeviceGroupRepository deviceGroupRepository;
+    private final MqttPublisherService mqttPublisherService;
 
     @Transactional(readOnly = true)
     public List<UpdateAssignmentResponse> getAllAssignments() {
@@ -86,6 +95,38 @@ public class UpdateAssignmentService {
         return updateAssignmentRepository.findAllAssignmentsForDevice(deviceId).stream()
                 .map(updateAssignmentMapper::toResponse)
                 .toList();
+    }
+
+    /**
+     * Checks whether the authenticated node has a pending, non-archived update matching its board.
+     * Returns {@link CheckForUpdateResponse#noUpdate()} when none is queued or the device is archived.
+     */
+    @Transactional(readOnly = true)
+    public CheckForUpdateResponse checkForUpdate(Device device) {
+        if (device == null || device.isArchived()) {
+            return CheckForUpdateResponse.noUpdate();
+        }
+
+        List<UpdateAssignment> pending = updateAssignmentRepository.findPendingAssignmentsForDeviceAndChipType(
+                device.getId(), device.getChipType().getId(), UpdateAssignmentStatus.PENDING);
+
+        if (pending.isEmpty()) {
+            return CheckForUpdateResponse.noUpdate();
+        }
+
+        UpdateAssignment latest = pending.getFirst();
+        FirmwareImage firmware = latest.getFirmwareImage();
+        return CheckForUpdateResponse.builder()
+                .updateAvailable(true)
+                .assignmentId(latest.getId())
+                .firmwareImageId(firmware.getId())
+                .version(firmware.getVersion())
+                .chipTypeName(firmware.getChipType().getName())
+                .fileSize(firmware.getFileSize())
+                .checksum(firmware.getChecksum())
+                .signature(firmware.getSignature())
+                .description(firmware.getDescription())
+                .build();
     }
 
     /**
@@ -131,6 +172,10 @@ public class UpdateAssignmentService {
         // 2. Validate firmware image exists and resolve its chip type
         FirmwareImage firmwareImage = firmwareImageRepository.findById(request.firmwareImageId())
                 .orElseThrow(() -> new ResourceNotFoundException("FirmwareImage", request.firmwareImageId()));
+        if (firmwareImage.isArchived()) {
+            throw new InvalidOperationException(
+                    "Firmware image '" + firmwareImage.getVersion() + "' is archived and cannot be deployed.");
+        }
         ChipType chipType = firmwareImage.getChipType();
 
         return request.deviceId() != null
@@ -147,6 +192,11 @@ public class UpdateAssignmentService {
 
         Device device = deviceRepository.findById(request.deviceId())
                 .orElseThrow(() -> new ResourceNotFoundException("Device", request.deviceId()));
+
+        if (device.isArchived()) {
+            throw new InvalidOperationException(
+                    "Device '" + device.getName() + "' is archived and cannot receive new update assignments.");
+        }
 
         if (!device.getChipType().getId().equals(chipType.getId())) {
             throw new InvalidOperationException(
@@ -179,6 +229,8 @@ public class UpdateAssignmentService {
 
         UpdateAssignment saved = updateAssignmentRepository.save(
                 updateAssignmentMapper.toEntity(device, null, firmwareImage));
+        snapshotTargets(saved, List.of(device));
+        publishAfterCommit(saved, List.of(device.getId()));
         log.info("Created device update assignment ID: {} for firmware {}", saved.getId(), firmwareImage.getVersion());
         return updateAssignmentMapper.toResponse(saved);
     }
@@ -193,7 +245,14 @@ public class UpdateAssignmentService {
         DeviceGroup group = deviceGroupRepository.findById(request.groupId())
                 .orElseThrow(() -> new ResourceNotFoundException("DeviceGroup", request.groupId()));
 
-        List<Device> members = deviceRepository.findByDeviceGroupsId(group.getId());
+        if (group.isArchived()) {
+            throw new InvalidOperationException(
+                    "Group '" + group.getName() + "' is archived and cannot receive new update assignments.");
+        }
+
+        List<Device> members = deviceRepository.findByDeviceGroupsId(group.getId()).stream()
+                .filter(member -> !member.isArchived())
+                .toList();
 
         // Only members that run the board this firmware was built for can take this rollout.
         List<Device> compatible = members.stream()
@@ -268,8 +327,10 @@ public class UpdateAssignmentService {
 
         UpdateAssignment saved = updateAssignmentRepository.save(
                 updateAssignmentMapper.toEntity(null, group, firmwareImage));
-        log.info("Created group update assignment ID: {} for group '{}' and firmware {}",
-                saved.getId(), group.getName(), firmwareImage.getVersion());
+        snapshotTargets(saved, compatible);
+        publishAfterCommit(saved, compatibleIds);
+        log.info("Created group update assignment ID: {} for group '{}' and firmware {} ({} target device(s))",
+                saved.getId(), group.getName(), firmwareImage.getVersion(), compatible.size());
         return updateAssignmentMapper.toResponse(saved);
     }
 
@@ -293,6 +354,37 @@ public class UpdateAssignmentService {
         }
 
         return String.join(" ", parts);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Target snapshot & MQTT notification helpers
+    // ---------------------------------------------------------------------------------------
+
+    private void snapshotTargets(UpdateAssignment assignment, List<Device> targetDevices) {
+        List<UpdateAssignmentTarget> targets = targetDevices.stream()
+                .map(device -> UpdateAssignmentTarget.builder()
+                        .updateAssignment(assignment)
+                        .device(device)
+                        .chipTypeName(device.getChipType().getName())
+                        .build())
+                .toList();
+        updateAssignmentTargetRepository.saveAll(targets);
+    }
+
+    private void publishAfterCommit(UpdateAssignment assignment, Collection<UUID> targetDeviceIds) {
+        UpdateNotificationPayload payload = mqttPublisherService.buildPayload(assignment);
+        List<UUID> deviceIdSnapshot = List.copyOf(targetDeviceIds);
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    mqttPublisherService.publishToDevices(deviceIdSnapshot, payload);
+                }
+            });
+        } else {
+            mqttPublisherService.publishToDevices(deviceIdSnapshot, payload);
+        }
     }
 
     // ---------------------------------------------------------------------------------------

@@ -89,6 +89,23 @@ public interface UpdateAssignmentRepository extends JpaRepository<UpdateAssignme
     Optional<UpdateAssignment> findFirstByDeviceGroupIdAndStatusOrderByCreatedAtDesc(UUID groupId, UpdateAssignmentStatus status);
 
     @Query("""
+        SELECT DISTINCT ua FROM UpdateAssignment ua
+        LEFT JOIN ua.device d
+        LEFT JOIN ua.deviceGroup dg
+        LEFT JOIN dg.devices dgm
+        WHERE (d.id = :deviceId OR dgm.id = :deviceId)
+          AND ua.firmwareImage.chipType.id = :chipTypeId
+          AND ua.firmwareImage.archived = false
+          AND ua.status = :status
+        ORDER BY ua.createdAt DESC
+    """)
+    List<UpdateAssignment> findPendingAssignmentsForDeviceAndChipType(
+            @Param("deviceId") UUID deviceId,
+            @Param("chipTypeId") UUID chipTypeId,
+            @Param("status") UpdateAssignmentStatus status
+    );
+
+    @Query("""
         SELECT ua FROM UpdateAssignment ua
         LEFT JOIN ua.device d
         LEFT JOIN ua.deviceGroup dg

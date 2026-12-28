@@ -219,6 +219,7 @@ Spring Data JPA interfaces providing automated CRUD operations, derived query me
 - `findByDeviceIdAndStatus(...)` & `findByDeviceGroupIdAndStatus(...)`: Filter assignments by status.
 - `findFirstByDeviceIdAndStatusOrderByCreatedAtDesc(...)`: Most recent assignment for a device.
 - `findFirstByDeviceGroupIdAndStatusOrderByCreatedAtDesc(...)`: Most recent assignment for a group.
+- `findPendingAssignmentsForDeviceAndChipType(UUID deviceId, UUID chipTypeId, UpdateAssignmentStatus status)`: JPQL query returning assignments targeting a device directly or via group memberships, matching `chipTypeId`, status, and excluding archived firmware (`ua.firmwareImage.archived = false`), ordered newest first *(Stage 15)*.
 - `findActiveAssignmentsForDevice(UUID deviceId, UpdateAssignmentStatus status)`: Custom JPQL query that queries assignments targeted either **directly at the device** OR **at any group the device belongs to**.
 - `existsByFirmwareImageId(UUID firmwareImageId)`: Checks if any assignments reference this firmware image.
 - `existsByFirmwareImageIdAndStatus(UUID firmwareImageId, UpdateAssignmentStatus status)`: Checks if any active (e.g. `PENDING`, `IN_PROGRESS`) assignments reference this firmware image.
@@ -282,6 +283,8 @@ Immutable Java records carrying formatted data to API consumers, CLI, or WebSock
 | `DeviceResponse` | Full status of an ESP32 node | `id`, `name`, `chipTypeId`, `chipTypeName`, `macAddress`, `apiKey`, `currentFirmwareVersion`, `status`, `lastSeenAt`, `groups` |
 | `FirmwareImageResponse` | Metadata for uploaded firmware | `id`, `version`, `chipTypeName`, `fileName`, `fileSize`, `checksum`, `signature`, `isGeneric`, `description` (safe: no local file paths) |
 | `UpdateAssignmentResponse` | Target assignment status | `id`, target device/group names, `firmwareVersion`, `chipTypeName`, `status`, timestamps |
+| `UpdateNotificationPayload` | Outbound MQTT notification payload *(Stage 15)* | `assignmentId`, `firmwareImageId`, `version`, `chipTypeName`, `fileSize`, `checksum`, `signature` |
+| `CheckForUpdateResponse` | Response for `GET /api/nodes/check-for-update` *(Stage 15)* | `updateAvailable`, optional firmware/assignment fields (`@JsonInclude(NON_NULL)`, returns `{"updateAvailable": false}` when none pending) |
 | `AssignmentOutcomeResponse` | Per-device rollout outcome summary *(Stage 13)* | `assignmentId`, `assignmentStatus`, `target`, `firmwareVersion`, `chipTypeName`, `expectedCount`, `succeededCount`, `failedCount`, `rolledBackCount`, `notReportedCount`, `devices` (`List<DeviceOutcome>` with `deviceArchived`), `options` (`RETRY_FAILED`, `LEAVE_AS_IS`, `UPDATE_INDIVIDUALLY` when `PARTIALLY_COMPLETED`) |
 | `UpdateHistoryResponse` | Individual update audit entry | `id`, device name, version transition (`previousVersion` → `newVersion`), `status`, `errorMessage`, durations |
 | `ErrorResponse` | Standardized API error response | `timestamp`, `status`, `error`, `message`, `path`, `validationErrors` (field-level validation failures) |
@@ -373,6 +376,20 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - Disables CSRF and CORS for headless API calls and CLI testing.
   - Configures `SecurityFilterChain` permitting all HTTP requests during development.
 
+### `MqttTopics.java` *(Stage 15)*
+- **Purpose:** Central helper for per-device MQTT topic names.
+- **Topics:**
+  - `deviceNotify(UUID deviceId)` → `ota/{device_id}/notify`
+  - `deviceProgress(UUID deviceId)` → `ota/{device_id}/progress`
+- Group rollouts do **not** use a shared group notify topic — notifications fan out individually to each compatible node's `ota/{device_id}/notify` topic.
+
+### `MqttConfig.java` *(Stage 15)*
+- **Purpose:** Configures the outbound MQTT client factory and Spring Integration channel/handler.
+- **Key Responsibilities:**
+  - Guarded by `@ConditionalOnProperty(name = "app.mqtt.enabled", havingValue = "true", matchIfMissing = true)` so tests can disable broker connections cleanly.
+  - Configures `DefaultMqttPahoClientFactory` (`tcp://{broker-host}:{broker-port}`, auto-reconnect, clean session).
+  - Exposes `mqttOutboundChannel` (`DirectChannel`) and `MqttPahoMessageHandler` (`async = true`, default QoS `1`, `retained = false`).
+
 ---
 
 ## 11. Service Layer (`service`)
@@ -452,25 +469,16 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
 ### `UpdateAssignmentService.java`
 - **Purpose:** Business logic coordinator for creating and managing update assignments targeting individual devices or device groups.
 - **Key Responsibilities:**
-  - `createAssignment(CreateUpdateAssignmentRequest)`: Creates a new `UpdateAssignment` after comprehensive validation:
-    - **Validates required fields and mutually exclusive target**: Ensures `firmwareImageId` is provided and exactly one of `deviceId` or `groupId` is specified (XOR validation via `@AssertTrue` in `CreateUpdateAssignmentRequest`).
-    - **Validates firmware image exists** and resolves its chip type.
-    - **Validates chip type compatibility**: When targeting a device, ensures the device's chip type matches the firmware's chip type (400 Bad Request if mismatch).
-    - **Checks for active assignments**: Prevents creating new `PENDING` or `IN_PROGRESS` assignments if the target device/group already has an active assignment (400 Bad Request).
-    - **Creates the `UpdateAssignment` entity** via mapper with default `PENDING` status.
-    - **Persists and returns** the `UpdateAssignmentResponse` DTO.
-  - `getAllAssignments()`: Returns all update assignments mapped to `UpdateAssignmentResponse` DTOs.
-  - `getById(UUID)`: Retrieves a single assignment by UUID or throws `ResourceNotFoundException` (404).
+  - `createAssignment(CreateUpdateAssignmentRequest)`: Validates `firmwareImageId`, XOR target, firmware existence and non-archived status, delegates to `createForDevice` / `createForGroup` with conflict detection (`AssignmentConflictException` → HTTP 409), **freezes expected target rows into `update_assignment_targets`**, and **publishes outbound MQTT notifications after transaction commit** (`TransactionSynchronization.afterCommit()`).
+  - `checkForUpdate(Device)` *(Stage 15)*: Returns the latest pending, non-archived assignment matching the device's chip type (direct or via group membership), or `CheckForUpdateResponse.noUpdate()` when none exists or the device is archived.
+  - `getAllAssignments()`, `getById(UUID)`, `getByGroup(UUID)`, `getByDevice(UUID)`, `cancelAssignment(UUID)`.
 
-**Method: `createAssignment(CreateUpdateAssignmentRequest)`**
-1. Validate `firmwareImageId` is not null (400 if missing)
-2. Validate XOR target: exactly one of `deviceId` or `groupId` must be provided (400 if invalid)
-3. Fetch `FirmwareImage` by ID or throw 404
-4. If `deviceId` target: fetch device, verify chip type compatibility, check for existing PENDING and IN_PROGRESS assignments
-5. If `groupId` target: fetch group, check for existing PENDING and IN_PROGRESS assignments
-6. Build assignment entity via mapper
-7. Persist via repository save()
-8. Return DTO response
+### `MqttPublisherService.java` *(Stage 15)*
+- **Purpose:** Publishes outbound OTA notification JSON payloads over MQTT.
+- **Key Responsibilities:**
+  - `buildPayload(UpdateAssignment)`: Builds `UpdateNotificationPayload` from the assignment and its `FirmwareImage`.
+  - `publishDeviceUpdate(UUID deviceId, UpdateNotificationPayload)`: Serializes payload and sends to `ota/{device_id}/notify` with QoS `1` and `retained = false`; skips cleanly when `app.mqtt.enabled=false` and logs broker errors without throwing.
+  - `publishToDevices(Collection<UUID> deviceIds, UpdateNotificationPayload)`: Fans out notifications to every individual compatible node (used for group rollouts).
 
 ### `UpdateHistoryService.java` *(Stage 13)*
 - **Purpose:** Manages device update progress reporting, history queries, rollout outcome aggregation, retries, and settlement of partially completed rollouts.
@@ -547,10 +555,11 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `GET /api/update-assignments` — Lists all update assignments (200 OK).
   - `GET /api/update-assignments/{id}` — Retrieves a specific assignment by UUID (200 OK) or 404 Not Found. Returns `UpdateAssignmentResponse` with target device/group names, firmware version, chip type name, and status.
 
-### `NodeUpdateController.java` *(Stage 13)*
+### `NodeUpdateController.java` *(Stages 13 & 15)*
 - **Base Path:** `/api/nodes`
 - **Endpoints:**
-  - `POST /api/nodes/update-progress` — Records a single OTA progress step reported by a node (200 OK). Authenticates the device solely via the `X-Device-Api-Key` header (never from the request body); returns `401 Unauthorized` if missing or unrecognized. Enforces the strict status transition machine via `UpdateHistoryService.recordProgress(...)` (400 on invalid transitions).
+  - `GET /api/nodes/check-for-update` *(Stage 15)* — Authenticates via `X-Device-Api-Key` (`401` if missing/unrecognized) and returns pending firmware metadata matching the device's chip type, or `200 OK` with `{"updateAvailable": false}` if none is queued or the device/firmware is archived.
+  - `POST /api/nodes/update-progress` *(Stage 13)* — Records a single OTA progress step reported by a node (200 OK). Authenticates the device solely via the `X-Device-Api-Key` header (never from the request body); returns `401 Unauthorized` if missing or unrecognized. Enforces the strict status transition machine via `UpdateHistoryService.recordProgress(...)` (400 on invalid transitions).
 
 ### `UpdateHistoryController.java` *(Stage 13)*
 - **Base Path:** `/api/update-history`
