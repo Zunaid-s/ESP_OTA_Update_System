@@ -6,7 +6,14 @@ import typer
 from rich.console import Console
 
 from ota_cli import __version__
-from ota_cli.commands import auth_cmd, config_cmd
+from ota_cli.commands import (
+    auth_cmd,
+    chip_types_cmd,
+    config_cmd,
+    devices_cmd,
+    groups_cmd,
+    pairing_cmd,
+)
 
 app = typer.Typer(
     name="ota",
@@ -38,3 +45,7 @@ def main(
 
 app.add_typer(config_cmd.app, name="config")
 app.add_typer(auth_cmd.app, name="auth")
+app.add_typer(chip_types_cmd.app, name="chip-types")
+app.add_typer(groups_cmd.app, name="groups")
+app.add_typer(devices_cmd.app, name="devices")
+app.add_typer(pairing_cmd.app, name="pairing")
