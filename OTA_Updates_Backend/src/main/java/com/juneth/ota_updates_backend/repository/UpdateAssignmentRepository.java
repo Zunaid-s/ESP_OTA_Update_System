@@ -121,6 +121,37 @@ public interface UpdateAssignmentRepository extends JpaRepository<UpdateAssignme
     );
 
     @Query("""
+        SELECT COUNT(DISTINCT ua) > 0 FROM UpdateAssignment ua
+        LEFT JOIN ua.device d
+        LEFT JOIN ua.deviceGroup dg
+        LEFT JOIN dg.devices dgm
+        WHERE ua.firmwareImage.id = :firmwareImageId
+          AND ua.firmwareImage.archived = false
+          AND ua.status IN :statuses
+          AND (
+              EXISTS (
+                  SELECT 1 FROM UpdateAssignmentTarget t
+                  WHERE t.updateAssignment = ua
+                    AND t.device.id = :deviceId
+                    AND (t.lastReportedStatus IS NULL
+                         OR t.lastReportedStatus <> com.juneth.ota_updates_backend.enums.UpdateHistoryStatus.SUCCESS)
+              )
+              OR (
+                  NOT EXISTS (
+                      SELECT 1 FROM UpdateAssignmentTarget tAll
+                      WHERE tAll.updateAssignment = ua
+                  )
+                  AND (d.id = :deviceId OR dgm.id = :deviceId)
+              )
+          )
+    """)
+    boolean existsActiveAssignmentForDeviceAndFirmware(
+            @Param("deviceId") UUID deviceId,
+            @Param("firmwareImageId") UUID firmwareImageId,
+            @Param("statuses") Collection<UpdateAssignmentStatus> statuses
+    );
+
+    @Query("""
         SELECT ua FROM UpdateAssignment ua
         LEFT JOIN ua.device d
         LEFT JOIN ua.deviceGroup dg

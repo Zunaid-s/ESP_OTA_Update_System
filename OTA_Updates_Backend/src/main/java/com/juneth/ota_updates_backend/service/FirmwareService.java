@@ -4,6 +4,7 @@ import com.juneth.ota_updates_backend.dto.request.UpdateFirmwareRequest;
 import com.juneth.ota_updates_backend.dto.request.UploadFirmwareMetadataRequest;
 import com.juneth.ota_updates_backend.dto.response.FirmwareImageResponse;
 import com.juneth.ota_updates_backend.entity.ChipType;
+import com.juneth.ota_updates_backend.entity.Device;
 import com.juneth.ota_updates_backend.entity.FirmwareImage;
 import com.juneth.ota_updates_backend.enums.UpdateAssignmentStatus;
 import com.juneth.ota_updates_backend.exception.DuplicateResourceException;
@@ -11,11 +12,14 @@ import com.juneth.ota_updates_backend.exception.InvalidOperationException;
 import com.juneth.ota_updates_backend.exception.ResourceNotFoundException;
 import com.juneth.ota_updates_backend.mapper.FirmwareImageMapper;
 import com.juneth.ota_updates_backend.repository.ChipTypeRepository;
+import com.juneth.ota_updates_backend.repository.DeviceRepository;
 import com.juneth.ota_updates_backend.repository.FirmwareImageRepository;
 import com.juneth.ota_updates_backend.repository.UpdateAssignmentRepository;
 import com.juneth.ota_updates_backend.repository.UpdateHistoryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.Resource;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -23,6 +27,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -31,12 +36,18 @@ import java.util.UUID;
 @Slf4j
 public class FirmwareService {
 
+    private static final List<UpdateAssignmentStatus> ACTIVE_STATUSES =
+            List.of(UpdateAssignmentStatus.PENDING, UpdateAssignmentStatus.IN_PROGRESS);
+
     private final FirmwareStorageService firmwareStorageService;
     private final FirmwareImageRepository firmwareImageRepository;
     private final ChipTypeRepository chipTypeRepository;
+    private final DeviceRepository deviceRepository;
     private final UpdateAssignmentRepository updateAssignmentRepository;
     private final UpdateHistoryRepository updateHistoryRepository;
     private final FirmwareImageMapper firmwareImageMapper;
+
+    public record FirmwareDownload(FirmwareImage firmware, Resource resource, long contentLength) {}
 
     @Transactional
     public FirmwareImageResponse uploadFirmware(MultipartFile file, UploadFirmwareMetadataRequest request) {
@@ -152,6 +163,54 @@ public class FirmwareService {
         FirmwareImage updated = firmwareImageRepository.save(firmwareImage);
         log.info("Updated firmware image ID: {}", id);
         return firmwareImageMapper.toResponse(updated);
+    }
+
+    @Transactional
+    public FirmwareDownload loadFirmwareForDevice(UUID firmwareId, Device device) {
+        if (device.isArchived()) {
+            throw new InvalidOperationException(
+                    "Device '" + device.getName() + "' is archived and cannot download firmware.");
+        }
+
+        FirmwareImage firmware = firmwareImageRepository.findById(firmwareId)
+                .orElseThrow(() -> new ResourceNotFoundException("FirmwareImage", firmwareId));
+
+        if (firmware.isArchived()) {
+            throw new InvalidOperationException(
+                    "Firmware image '" + firmware.getVersion() + "' is archived and unavailable for download.");
+        }
+
+        if (!device.getChipType().getId().equals(firmware.getChipType().getId())) {
+            throw new InvalidOperationException(
+                    "Device chip type (" + device.getChipType().getName()
+                            + ") does not match firmware chip type (" + firmware.getChipType().getName() + ").");
+        }
+
+        boolean assigned = updateAssignmentRepository.existsActiveAssignmentForDeviceAndFirmware(
+                device.getId(), firmwareId, ACTIVE_STATUSES);
+        if (!assigned) {
+            throw new AccessDeniedException(
+                    "Device '" + device.getName() + "' does not have an active assignment for firmware " + firmwareId);
+        }
+
+        if (firmware.getFilePath() == null || firmware.getFilePath().isBlank()) {
+            throw new ResourceNotFoundException("Firmware binary path not set for firmware: " + firmwareId);
+        }
+
+        Resource resource = firmwareStorageService.loadAsResource(firmware.getFilePath());
+        long contentLength;
+        try {
+            contentLength = resource.contentLength();
+        } catch (IOException e) {
+            throw new InvalidOperationException("Failed to determine firmware file size: " + e.getMessage());
+        }
+
+        device.setLastSeenAt(LocalDateTime.now());
+        deviceRepository.save(device);
+        log.info("Serving firmware {} (v{}, {} bytes) to device '{}'",
+                firmwareId, firmware.getVersion(), contentLength, device.getName());
+
+        return new FirmwareDownload(firmware, resource, contentLength);
     }
 
     @Transactional

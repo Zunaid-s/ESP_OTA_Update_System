@@ -1,6 +1,7 @@
 package com.juneth.ota_updates_backend.service;
 
 import com.juneth.ota_updates_backend.exception.InvalidOperationException;
+import com.juneth.ota_updates_backend.exception.ResourceNotFoundException;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -88,18 +89,21 @@ public class FirmwareStorageService {
     }
 
     public Path load(String fileName) {
-        return storageLocation.resolve(fileName);
+        Path resolved = storageLocation.resolve(fileName).normalize().toAbsolutePath();
+        if (!resolved.startsWith(storageLocation)) {
+            throw new InvalidOperationException("Cannot read file outside storage directory");
+        }
+        return resolved;
     }
 
     public Resource loadAsResource(String fileName) {
         try {
             Path file = load(fileName);
             Resource resource = new UrlResource(file.toUri());
-            if (resource.exists() || resource.isReadable()) {
+            if (resource.exists() && resource.isReadable()) {
                 return resource;
-            } else {
-                throw new InvalidOperationException("Could not read file: " + fileName);
             }
+            throw new ResourceNotFoundException("Firmware binary file not found on storage: " + file.getFileName());
         } catch (MalformedURLException e) {
             throw new InvalidOperationException("Could not read file: " + fileName);
         }

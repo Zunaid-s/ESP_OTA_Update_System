@@ -219,6 +219,7 @@ Spring Data JPA interfaces providing automated CRUD operations, derived query me
 - `findByDeviceIdAndStatus(...)` & `findByDeviceGroupIdAndStatus(...)`: Filter assignments by status.
 - `findFirstByDeviceIdAndStatusOrderByCreatedAtDesc(...)`: Most recent assignment for a device.
 - `findFirstByDeviceGroupIdAndStatusOrderByCreatedAtDesc(...)`: Most recent assignment for a group.
+- `existsActiveAssignmentForDeviceAndFirmware(UUID deviceId, UUID firmwareImageId, Collection<UpdateAssignmentStatus> statuses)`: Checks whether a device is an expected target (not yet `SUCCESS`) of an active assignment for a non-archived firmware image, honoring frozen `update_assignment_targets` with legacy fallback *(Stage 17)*.
 - `findPendingAssignmentsForDeviceAndChipType(UUID deviceId, UUID chipTypeId, UpdateAssignmentStatus status)`: JPQL query returning assignments matching `chipTypeId`, non-archived firmware, and status. Respects frozen `update_assignment_targets` rows (excluding late joiners and already-`SUCCESS` targets) with a fallback to direct/group membership for legacy rows without target snapshots, ordered newest first *(Stages 15–16)*.
 - `findActiveAssignmentsForDevice(UUID deviceId, UpdateAssignmentStatus status)`: Custom JPQL query that queries assignments targeted either **directly at the device** OR **at any group the device belongs to**.
 - `existsByFirmwareImageId(UUID firmwareImageId)`: Checks if any assignments reference this firmware image.
@@ -364,7 +365,7 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
 - **HTTP Status:** `400 Bad Request`.
 
 ### `GlobalExceptionHandler.java`
-- **Purpose:** Centralized `@RestControllerAdvice` that intercepts all controller exceptions and converts them into uniform, structured `ErrorResponse` JSON bodies with timestamps, HTTP status codes, error names, human-readable messages, request paths, and optional field-level validation breakdowns.
+- **Purpose:** Centralized `@RestControllerAdvice` that intercepts all controller exceptions and converts them into uniform, structured `ErrorResponse` JSON bodies with timestamps, HTTP status codes, error names, human-readable messages, request paths, and optional field-level validation breakdowns. Also handles Spring Security `AccessDeniedException` (`403 Forbidden`, added in Stage 17).
 
 ---
 
@@ -441,7 +442,7 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `init()`: Ensures the target storage folder exists at application startup.
   - `store(MultipartFile, String)`: Saves incoming file streams safely, guarding against directory traversal.
   - `calculateSha256(MultipartFile)`: Computes a streaming 64-character SHA-256 hexadecimal hash.
-  - `load(String)` / `loadAsResource(String)`: Resolves and provides `Resource` handles for streaming firmware to devices.
+  - `load(String)` / `loadAsResource(String)`: Resolves paths normalized inside `storageLocation` (rejects path traversal), checks `exists() && isReadable()`, and provides `Resource` handles (throwing `ResourceNotFoundException` if missing) *(hardened in Stage 17)*.
   - `delete(String)`: Cleans up physical binary files.
 
 ### `FirmwareService.java`
@@ -460,6 +461,7 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `getFirmwareByChipTypeId(UUID)`: Lists firmware images built for a specific chip type; throws 404 if chip type doesn't exist.
   - `getFirmwareByVersion(String)`: Finds firmware images by matching version string across chip families.
   - `updateFirmware(UUID, UpdateFirmwareRequest)`: Updates mutable fields (`isGeneric`, `description`).
+  - `loadFirmwareForDevice(UUID firmwareId, Device device)` *(Stage 17)*: Validates device/firmware are not archived, chip type matches, and the device is an expected target of an active (`PENDING`/`IN_PROGRESS`) assignment for that firmware (`403` otherwise); updates `device.lastSeenAt`; returns `FirmwareDownload(firmware, resource, contentLength)`.
   - `deleteFirmware(UUID)`: Safe deletion enforcing referential integrity (blocks deletion if referenced in active assignments or history); deletes physical `.bin` file from disk; removes database record.
 
 **Validation Order in uploadFirmware() (9 steps):**
@@ -573,10 +575,11 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `GET /api/update-assignments/by-device/{deviceId}` — Lists all assignments reaching a device directly or via any group, newest first (200 OK).
   - `DELETE /api/update-assignments/{id}` — Cancels a `PENDING` assignment (status set to `CANCELLED`, row kept for audit; 400 Bad Request if not `PENDING`).
 
-### `NodeUpdateController.java` *(Stages 13 & 15)*
+### `NodeUpdateController.java` *(Stages 13, 15 & 17)*
 - **Base Path:** `/api/nodes`
 - **Endpoints:**
   - `GET /api/nodes/check-for-update` *(Stage 15)* — Authenticates via `X-Device-Api-Key` (`401` if missing/unrecognized) and returns pending firmware metadata matching the device's chip type, or `200 OK` with `{"updateAvailable": false}` if none is queued or the device/firmware is archived.
+  - `GET /api/nodes/firmware/{firmwareId}/download` *(Stage 17)* — Authenticates via `X-Device-Api-Key` (`401` if missing/unrecognized), requires an active assignment targeting the device (`403` otherwise), updates `device.lastSeenAt`, and streams the `.bin` binary with `Content-Type: application/octet-stream`, `Content-Length`, `Content-Disposition`, `X-Firmware-Version`, `X-Firmware-Checksum`, and `X-Firmware-Signature`.
   - `POST /api/nodes/update-progress` *(Stage 13)* — Records a single OTA progress step reported by a node (200 OK). Authenticates the device solely via the `X-Device-Api-Key` header (never from the request body); returns `401 Unauthorized` if missing or unrecognized. Enforces the strict status transition machine via `UpdateHistoryService.recordProgress(...)` (400 on invalid transitions).
 
 ### `UpdateHistoryController.java` *(Stage 13)*

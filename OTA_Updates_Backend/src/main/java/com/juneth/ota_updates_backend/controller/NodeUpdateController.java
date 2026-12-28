@@ -4,13 +4,20 @@ import com.juneth.ota_updates_backend.dto.request.RecordUpdateProgressRequest;
 import com.juneth.ota_updates_backend.dto.response.CheckForUpdateResponse;
 import com.juneth.ota_updates_backend.dto.response.UpdateHistoryResponse;
 import com.juneth.ota_updates_backend.entity.Device;
+import com.juneth.ota_updates_backend.service.FirmwareService;
 import com.juneth.ota_updates_backend.service.UpdateAssignmentService;
 import com.juneth.ota_updates_backend.service.UpdateHistoryService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/nodes")
@@ -20,6 +27,41 @@ public class NodeUpdateController {
 
     private final UpdateHistoryService updateHistoryService;
     private final UpdateAssignmentService updateAssignmentService;
+    private final FirmwareService firmwareService;
+
+    /**
+     * Streams a signed firmware binary to an authenticated node that has an active
+     * ({@code PENDING} or {@code IN_PROGRESS}) assignment for that firmware.
+     */
+    @GetMapping("/firmware/{firmwareId}/download")
+    public ResponseEntity<Resource> downloadFirmware(
+            @PathVariable UUID firmwareId,
+            @RequestHeader(value = "X-Device-Api-Key", required = false) String apiKey) {
+
+        Device device = updateHistoryService.resolveDevice(apiKey);
+        if (device == null) {
+            log.warn("Firmware download rejected: unrecognised device API key");
+            return ResponseEntity.status(401).build();
+        }
+
+        FirmwareService.FirmwareDownload download = firmwareService.loadFirmwareForDevice(firmwareId, device);
+        String fileName = download.firmware().getFileName() != null
+                ? download.firmware().getFileName()
+                : firmwareId + ".bin";
+
+        ContentDisposition contentDisposition = ContentDisposition.attachment()
+                .filename(fileName)
+                .build();
+
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .contentLength(download.contentLength())
+                .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition.toString())
+                .header("X-Firmware-Version", download.firmware().getVersion())
+                .header("X-Firmware-Checksum", download.firmware().getChecksum())
+                .header("X-Firmware-Signature", download.firmware().getSignature())
+                .body(download.resource());
+    }
 
     /**
      * Checks whether the authenticated node has a pending firmware update matching its board.
