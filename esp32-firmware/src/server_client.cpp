@@ -1,5 +1,6 @@
 #include "server_client.h"
 
+#include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include "config.h"
@@ -45,14 +46,16 @@ bool ServerClient::checkHealth() {
     return false;
 }
 
-bool ServerClient::verifyDeviceAuth() {
+bool ServerClient::checkForUpdate(UpdateNotification& outNotification, bool& outUpdateAvailable) {
+    outUpdateAvailable = false;
+
     if (!hasApiKey()) {
-        Serial.println("[Server] DEVICE_API_KEY not configured; skipping auth check");
+        Serial.println("[Server] DEVICE_API_KEY not configured; skipping check-for-update");
         return false;
     }
 
     if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("[Server] Skipping auth check: WiFi not connected");
+        Serial.println("[Server] Skipping check-for-update: WiFi not connected");
         return false;
     }
 
@@ -63,19 +66,54 @@ bool ServerClient::verifyDeviceAuth() {
     http.addHeader(HEADER_DEVICE_API_KEY, apiKey_);
 
     int statusCode = http.GET();
-    if (statusCode > 0) {
-        String body = http.getString();
-        Serial.printf("[Server] GET %s -> HTTP %d: %s\n",
-                      SERVER_CHECK_UPDATE_PATH, statusCode, body.c_str());
+    if (statusCode <= 0) {
+        Serial.printf("[Server] GET %s failed: %s\n",
+                      SERVER_CHECK_UPDATE_PATH, http.errorToString(statusCode).c_str());
         http.end();
-        if (statusCode == 401) {
-            Serial.println("[Server] WARNING: Device API key was rejected (401 Unauthorized)");
-        }
-        return statusCode == 200;
+        return false;
     }
 
-    Serial.printf("[Server] GET %s failed: %s\n",
-                  SERVER_CHECK_UPDATE_PATH, http.errorToString(statusCode).c_str());
+    String body = http.getString();
     http.end();
-    return false;
+    Serial.printf("[Server] GET %s -> HTTP %d: %s\n",
+                  SERVER_CHECK_UPDATE_PATH, statusCode, body.c_str());
+
+    if (statusCode == 401) {
+        Serial.println("[Server] WARNING: Device API key was rejected (401 Unauthorized)");
+        return false;
+    }
+
+    if (statusCode != HTTP_CODE_OK) {
+        return false;
+    }
+
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, body);
+    if (err) {
+        Serial.printf("[Server] Failed to parse check-for-update JSON: %s\n", err.c_str());
+        return false;
+    }
+
+    bool available = doc["updateAvailable"] | false;
+    if (!available) {
+        Serial.println("[Server] No pending firmware update on boot check");
+        outUpdateAvailable = false;
+        return true;
+    }
+
+    outNotification.assignmentId = doc["assignmentId"] | "";
+    outNotification.firmwareImageId = doc["firmwareImageId"] | "";
+    outNotification.version = doc["version"] | "";
+    outNotification.chipTypeName = doc["chipTypeName"] | "";
+    outNotification.fileSize = doc["fileSize"] | 0ULL;
+    outNotification.checksum = doc["checksum"] | "";
+    outNotification.signature = doc["signature"] | "";
+
+    if (outNotification.assignmentId.isEmpty() || outNotification.firmwareImageId.isEmpty()) {
+        Serial.println("[Server] WARNING: check-for-update payload missing assignmentId or firmwareImageId");
+        return false;
+    }
+
+    outUpdateAvailable = true;
+    return true;
 }

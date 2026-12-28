@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include "mqtt_client.h"
 
 class ServerClient {
 public:
@@ -10,8 +11,9 @@ public:
     bool checkHealth();
 
     // Calls GET /api/nodes/check-for-update with X-Device-Api-Key.
-    // Returns true on HTTP 200 (authenticated); skips cleanly if apiKey is empty.
-    bool verifyDeviceAuth();
+    // Returns true on HTTP 200 (sets outUpdateAvailable and, when true, populates outNotification).
+    // Returns false when skipped (missing apiKey/WiFi), unauthorized (401), or on transport/parse error.
+    bool checkForUpdate(UpdateNotification& outNotification, bool& outUpdateAvailable);
 
     bool hasApiKey() const;
 

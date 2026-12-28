@@ -3,3 +3,4 @@ instructions.md
 .vscode
 scripts
 .idea
+/mosquitto/config/passwd

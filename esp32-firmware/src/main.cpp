@@ -43,8 +43,10 @@ static OtaUpdater otaUpdater(
 
 static unsigned long lastServerCheckMs = 0;
 static unsigned long lastMqttStatusMs = 0;
+static unsigned long lastBootCheckAttemptMs = 0;
 static bool initialChecksDone = false;
 static bool wasMqttConnected = false;
+static bool bootUpdateCheckDone = false;
 
 static bool hasPendingUpdateNotification = false;
 static bool otaInProgress = false;
@@ -78,20 +80,13 @@ static void onUpdateNotification(const UpdateNotification& notification) {
     hasPendingUpdateNotification = true;
 }
 
-static void runServerChecks() {
-    bool healthy = serverClient.checkHealth();
-    if (healthy && serverClient.hasApiKey()) {
-        serverClient.verifyDeviceAuth();
-    }
-}
-
 void setup() {
     Serial.begin(SERIAL_BAUD_RATE);
     delay(500);
 
     Serial.println();
     Serial.println("========================================");
-    Serial.println("ESP32 OTA Client - Stage 21");
+    Serial.println("ESP32 OTA Client - Stage 22");
     Serial.printf("Board:   %s\n", BOARD_NAME);
     Serial.printf("Version: %s\n", FIRMWARE_VERSION);
     Serial.printf("Server:  %s\n", SERVER_BASE_URL);
@@ -102,7 +97,7 @@ void setup() {
     mqttClient.begin();
 
     if (wifiManager.connect()) {
-        runServerChecks();
+        serverClient.checkHealth();
         initialChecksDone = true;
         lastServerCheckMs = millis();
     }
@@ -124,7 +119,7 @@ void loop() {
             wifiManager.printDiagnostics();
             initialChecksDone = true;
         }
-        runServerChecks();
+        serverClient.checkHealth();
         lastServerCheckMs = now;
     }
 
@@ -144,6 +139,23 @@ void loop() {
                 wifiManager.getRssi()
             );
             lastMqttStatusMs = now;
+        }
+
+        // Run boot check-for-update once, only after any post-reboot confirmation clears NVS.
+        if (!bootUpdateCheckDone
+            && !otaInProgress
+            && !otaUpdater.hasPendingConfirmation()
+            && serverClient.hasApiKey()
+            && (lastBootCheckAttemptMs == 0 || (now - lastBootCheckAttemptMs) >= CHECK_UPDATE_RETRY_INTERVAL_MS)) {
+            lastBootCheckAttemptMs = now;
+            UpdateNotification bootNotification;
+            bool updateAvailable = false;
+            if (serverClient.checkForUpdate(bootNotification, updateAvailable)) {
+                bootUpdateCheckDone = true;
+                if (updateAvailable) {
+                    onUpdateNotification(bootNotification);
+                }
+            }
         }
     }
     wasMqttConnected = mqttNowConnected;

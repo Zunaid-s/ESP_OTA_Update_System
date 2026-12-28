@@ -1,7 +1,7 @@
 #pragma once
 
 // Firmware metadata
-#define FIRMWARE_VERSION "0.3.0-stage21"
+#define FIRMWARE_VERSION "0.4.0-stage22"
 #define BOARD_NAME "NodeMCU-32S"
 
 // Serial configuration
@@ -15,6 +15,7 @@
 // Backend HTTP timing (milliseconds)
 #define HTTP_TIMEOUT_MS 5000
 #define SERVER_HEALTH_CHECK_INTERVAL_MS 30000
+#define CHECK_UPDATE_RETRY_INTERVAL_MS 15000
 
 // Backend API paths
 #define SERVER_HEALTH_PATH "/actuator/health"
