@@ -1,5 +1,8 @@
 package com.juneth.ota_updates_backend.controller;
 
+import com.juneth.ota_updates_backend.config.OpenApiConfig;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.juneth.ota_updates_backend.dto.response.AssignmentOutcomeResponse;
 import com.juneth.ota_updates_backend.dto.response.UpdateHistoryResponse;
 import com.juneth.ota_updates_backend.service.UpdateHistoryService;
@@ -15,6 +18,8 @@ import java.util.UUID;
 @RequestMapping("/api/update-history")
 @RequiredArgsConstructor
 @Slf4j
+@Tag(name = "Update History", description = "Audit logs, rollout outcomes, retries, and settlement")
+@SecurityRequirement(name = OpenApiConfig.SCHEME_SESSION)
 public class UpdateHistoryController {
 
     private final UpdateHistoryService updateHistoryService;

@@ -1,5 +1,6 @@
 package com.juneth.ota_updates_backend.controller;
 
+import com.juneth.ota_updates_backend.config.OpenApiConfig;
 import com.juneth.ota_updates_backend.dto.request.RecordUpdateProgressRequest;
 import com.juneth.ota_updates_backend.dto.response.CheckForUpdateResponse;
 import com.juneth.ota_updates_backend.dto.response.UpdateHistoryResponse;
@@ -7,6 +8,8 @@ import com.juneth.ota_updates_backend.entity.Device;
 import com.juneth.ota_updates_backend.service.FirmwareService;
 import com.juneth.ota_updates_backend.service.UpdateAssignmentService;
 import com.juneth.ota_updates_backend.service.UpdateHistoryService;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +26,8 @@ import java.util.UUID;
 @RequestMapping("/api/nodes")
 @RequiredArgsConstructor
 @Slf4j
+@Tag(name = "Nodes", description = "ESP32 node endpoints authenticated via X-Device-Api-Key")
+@SecurityRequirement(name = OpenApiConfig.SCHEME_DEVICE_API_KEY)
 public class NodeUpdateController {
 
     private final UpdateHistoryService updateHistoryService;

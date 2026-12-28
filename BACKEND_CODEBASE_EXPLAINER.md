@@ -430,6 +430,10 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - Simple broker on `/topic` with application prefix `/app`.
   - Plain WebSocket endpoint `/ws` and SockJS fallback `/ws-sockjs` (`setAllowedOriginPatterns("*")` for dev).
 
+### `OpenApiConfig.java` *(Stage 27)*
+- **Purpose:** Configures OpenAPI 3 / Swagger UI (`springdoc-openapi-starter-webmvc-ui:3.3.1`).
+- **Details:** Documents API info, realtime channels, `sessionAuth` (`JSESSIONID` cookie), and `deviceApiKey` (`X-Device-Api-Key` header). Exposed publicly at `/swagger-ui.html` and `/v3/api-docs`.
+
 ---
 
 ## 11. Service Layer (`service`)

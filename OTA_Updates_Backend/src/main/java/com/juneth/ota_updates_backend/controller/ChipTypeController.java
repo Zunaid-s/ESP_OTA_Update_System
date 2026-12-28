@@ -1,5 +1,8 @@
 package com.juneth.ota_updates_backend.controller;
 
+import com.juneth.ota_updates_backend.config.OpenApiConfig;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.juneth.ota_updates_backend.dto.request.CreateChipTypeRequest;
 import com.juneth.ota_updates_backend.dto.request.UpdateChipTypeRequest;
 import com.juneth.ota_updates_backend.dto.response.ChipTypeResponse;
@@ -16,6 +19,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/chip-types")
 @RequiredArgsConstructor
+@Tag(name = "Chip Types", description = "Supported ESP32 hardware board variants and flash sizes")
+@SecurityRequirement(name = OpenApiConfig.SCHEME_SESSION)
 public class ChipTypeController {
 
     private final ChipTypeService chipTypeService;

@@ -1,5 +1,8 @@
 package com.juneth.ota_updates_backend.controller;
 
+import com.juneth.ota_updates_backend.config.OpenApiConfig;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.juneth.ota_updates_backend.dto.request.CreateDeviceGroupRequest;
 import com.juneth.ota_updates_backend.dto.request.UpdateDeviceGroupRequest;
 import com.juneth.ota_updates_backend.dto.response.DeviceGroupResponse;
@@ -17,6 +20,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/device-groups")
 @RequiredArgsConstructor
+@Tag(name = "Device Groups", description = "Logical and auto-created board device groups")
+@SecurityRequirement(name = OpenApiConfig.SCHEME_SESSION)
 public class DeviceGroupController {
 
     private final DeviceGroupService deviceGroupService;

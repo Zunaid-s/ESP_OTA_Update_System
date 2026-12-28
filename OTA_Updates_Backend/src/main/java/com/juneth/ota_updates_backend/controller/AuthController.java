@@ -1,8 +1,11 @@
 package com.juneth.ota_updates_backend.controller;
 
+import com.juneth.ota_updates_backend.config.OpenApiConfig;
 import com.juneth.ota_updates_backend.dto.request.LoginRequest;
 import com.juneth.ota_updates_backend.dto.response.AuthUserResponse;
 import com.juneth.ota_updates_backend.dto.response.ErrorResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -28,6 +31,7 @@ import java.util.Map;
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
 @Slf4j
+@Tag(name = "Auth", description = "Admin session authentication (login, logout, current user)")
 public class AuthController {
 
     private final AuthenticationManager authenticationManager;
@@ -73,6 +77,7 @@ public class AuthController {
     }
 
     @GetMapping("/me")
+    @SecurityRequirement(name = OpenApiConfig.SCHEME_SESSION)
     public ResponseEntity<AuthUserResponse> me(Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();

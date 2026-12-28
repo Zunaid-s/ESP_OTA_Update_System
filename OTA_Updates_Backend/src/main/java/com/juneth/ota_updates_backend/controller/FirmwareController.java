@@ -1,5 +1,8 @@
 package com.juneth.ota_updates_backend.controller;
 
+import com.juneth.ota_updates_backend.config.OpenApiConfig;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.juneth.ota_updates_backend.dto.request.UpdateFirmwareRequest;
 import com.juneth.ota_updates_backend.dto.request.UploadFirmwareMetadataRequest;
 import com.juneth.ota_updates_backend.dto.response.FirmwareImageResponse;
@@ -18,6 +21,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/firmware")
 @RequiredArgsConstructor
+@Tag(name = "Firmware", description = "Signed .bin firmware upload, metadata management, and safe deletion")
+@SecurityRequirement(name = OpenApiConfig.SCHEME_SESSION)
 public class FirmwareController {
 
     private final FirmwareService firmwareService;

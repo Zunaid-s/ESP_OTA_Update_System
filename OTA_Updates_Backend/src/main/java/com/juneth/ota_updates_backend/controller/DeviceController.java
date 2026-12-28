@@ -1,5 +1,8 @@
 package com.juneth.ota_updates_backend.controller;
 
+import com.juneth.ota_updates_backend.config.OpenApiConfig;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.juneth.ota_updates_backend.dto.request.CreateDeviceRequest;
 import com.juneth.ota_updates_backend.dto.request.UpdateDeviceRequest;
 import com.juneth.ota_updates_backend.dto.response.DeviceResponse;
@@ -16,6 +19,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/devices")
 @RequiredArgsConstructor
+@Tag(name = "Devices", description = "Registered ESP32 devices, API keys, and group memberships")
+@SecurityRequirement(name = OpenApiConfig.SCHEME_SESSION)
 public class DeviceController {
 
     private final DeviceService deviceService;
