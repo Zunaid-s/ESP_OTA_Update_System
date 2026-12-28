@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -143,7 +144,7 @@ class UpdateAssignmentControllerTest {
                 .firmwareImageId(firmwareImage.getId())
                 .build();
 
-        mockMvc.perform(post("/api/update-assignments")
+        mockMvc.perform(post("/api/update-assignments").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -168,7 +169,7 @@ class UpdateAssignmentControllerTest {
                 .firmwareImageId(firmwareImage.getId())
                 .build();
 
-        mockMvc.perform(post("/api/update-assignments")
+        mockMvc.perform(post("/api/update-assignments").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isConflict())
@@ -191,7 +192,7 @@ class UpdateAssignmentControllerTest {
                 .firmwareImageId(firmwareImage.getId())
                 .build();
 
-        mockMvc.perform(post("/api/update-assignments")
+        mockMvc.perform(post("/api/update-assignments").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isConflict())
@@ -219,7 +220,7 @@ class UpdateAssignmentControllerTest {
                 .firmwareImageId(firmwareImage.getId())
                 .build();
 
-        mockMvc.perform(post("/api/update-assignments")
+        mockMvc.perform(post("/api/update-assignments").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -236,7 +237,7 @@ class UpdateAssignmentControllerTest {
                 .firmwareImageId(firmwareImage.getId())
                 .build();
 
-        mockMvc.perform(post("/api/update-assignments")
+        mockMvc.perform(post("/api/update-assignments").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -252,7 +253,7 @@ class UpdateAssignmentControllerTest {
                 .firmwareImageId(firmwareImage.getId())
                 .build();
 
-        mockMvc.perform(post("/api/update-assignments")
+        mockMvc.perform(post("/api/update-assignments").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -269,7 +270,7 @@ class UpdateAssignmentControllerTest {
                 .firmwareImageId(firmwareImage.getId())
                 .build();
 
-        mockMvc.perform(post("/api/update-assignments")
+        mockMvc.perform(post("/api/update-assignments").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -314,7 +315,7 @@ class UpdateAssignmentControllerTest {
                     .deviceId(target.getId())
                     .firmwareImageId(firmwareImage.getId())
                     .build();
-            mockMvc.perform(post("/api/update-assignments")
+            mockMvc.perform(post("/api/update-assignments").with(csrf())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(req)))
                     .andExpect(status().isCreated());
@@ -339,7 +340,7 @@ class UpdateAssignmentControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].id", hasItem(groupAssignment.getId().toString())));
 
-        mockMvc.perform(delete("/api/update-assignments/{id}", groupAssignment.getId()))
+        mockMvc.perform(delete("/api/update-assignments/{id}", groupAssignment.getId()).with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("CANCELLED")));
 
@@ -347,7 +348,7 @@ class UpdateAssignmentControllerTest {
         inProgress.setStatus(UpdateAssignmentStatus.IN_PROGRESS);
         inProgress = updateAssignmentRepository.saveAndFlush(inProgress);
 
-        mockMvc.perform(delete("/api/update-assignments/{id}", inProgress.getId()))
+        mockMvc.perform(delete("/api/update-assignments/{id}", inProgress.getId()).with(csrf()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("Only PENDING")));
     }

@@ -398,12 +398,15 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
 
 **Package:** `com.juneth.ota_updates_backend.config`
 
-### `SecurityConfig.java` *(updated Stage 26)*
-- **Purpose:** Session-based Spring Security configuration (`JSESSIONID`, 24h timeout, BCrypt `PasswordEncoder`, `HttpSessionSecurityContextRepository`, JSON `401`/`403` responses).
+### `SecurityConfig.java` *(updated Stage 28)*
+- **Purpose:** Session-based Spring Security configuration (`JSESSIONID`, 24h timeout, BCrypt `PasswordEncoder`, `HttpSessionSecurityContextRepository`, JSON `401`/`403` responses) with cookie-based CSRF protection.
+- **CSRF Configuration:**
+  - Exposes a `CsrfTokenRepository` bean backed by `CookieCsrfTokenRepository.withHttpOnlyFalse()` (`XSRF-TOKEN` cookie, readable by CLI/JS clients).
+  - Uses plain `CsrfTokenRequestAttributeHandler` so clients echo the raw cookie value directly in the `X-XSRF-TOKEN` header on mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`).
+  - Exempts `/api/nodes/**` (`X-Device-Api-Key`), `POST /api/pairing/claim` (`tempId`), and `POST /api/auth/login`.
 - **Access Rules:**
-  - Public: `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/pairing/claim`, `/api/nodes/**` (`X-Device-Api-Key`), `/actuator/health`.
+  - Public: `GET /api/auth/csrf`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/pairing/claim`, `/api/nodes/**` (`X-Device-Api-Key`), `/actuator/health`, `/swagger-ui.html`, `/swagger-ui/**`, `/v3/api-docs/**`.
   - Authenticated (`ROLE_ADMIN`): `/api/**` (including `GET /api/auth/me`), `/ws`, `/ws-sockjs`.
-  - CSRF deferred until CLI/dashboard hardening.
 
 ### `MqttTopics.java` *(Stages 15 & 16)*
 - **Purpose:** Central helper for per-device MQTT topic names and parsing.
@@ -430,9 +433,9 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - Simple broker on `/topic` with application prefix `/app`.
   - Plain WebSocket endpoint `/ws` and SockJS fallback `/ws-sockjs` (`setAllowedOriginPatterns("*")` for dev).
 
-### `OpenApiConfig.java` *(Stage 27)*
+### `OpenApiConfig.java` *(updated Stage 28)*
 - **Purpose:** Configures OpenAPI 3 / Swagger UI (`springdoc-openapi-starter-webmvc-ui:3.3.1`).
-- **Details:** Documents API info, realtime channels, `sessionAuth` (`JSESSIONID` cookie), and `deviceApiKey` (`X-Device-Api-Key` header). Exposed publicly at `/swagger-ui.html` and `/v3/api-docs`.
+- **Details:** Documents API info, realtime channels, `sessionAuth` (`JSESSIONID` cookie), `csrfToken` (`X-XSRF-TOKEN` header matching `XSRF-TOKEN` cookie), and `deviceApiKey` (`X-Device-Api-Key` header). Exposed publicly at `/swagger-ui.html` and `/v3/api-docs`.
 
 ---
 
@@ -652,11 +655,12 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `GET /api/pairing/{tempId}` — Retrieves a pairing session status by `tempId` (200 OK or 404 Not Found).
   - `DELETE /api/pairing/{tempId}` — Cancels a `PENDING` pairing session (200 OK or 400 Bad Request).
 
-### `AuthController.java` *(Stage 26)*
+### `AuthController.java` *(updated Stage 28)*
 - **Base Path:** `/api/auth`
 - **Endpoints:**
-  - `POST /api/auth/login` — Authenticates username/password, saves `SecurityContext` into `HttpSession` (`JSESSIONID` cookie, 24h timeout), returns `AuthUserResponse` (`200 OK` or `401` JSON).
-  - `POST /api/auth/logout` — Invalidates `HttpSession` and clears `SecurityContext` (`200 OK`).
+  - `GET /api/auth/csrf` — Eagerly resolves the deferred `CsrfToken`, emits the `XSRF-TOKEN` cookie, and returns `{headerName, parameterName, token}` (`200 OK`).
+  - `POST /api/auth/login` — Authenticates username/password, saves `SecurityContext` into `HttpSession` (`JSESSIONID` cookie, 24h timeout), rotates/emits a fresh `XSRF-TOKEN` cookie, returns `AuthUserResponse` (`200 OK` or `401` JSON).
+  - `POST /api/auth/logout` — Invalidates `HttpSession`, clears `SecurityContext`, clears `XSRF-TOKEN` cookie (`200 OK`; requires valid `X-XSRF-TOKEN`).
   - `GET /api/auth/me` — Returns current authenticated admin (`200 OK` or `401`).
 
 ---

@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -93,7 +94,7 @@ class ChipTypeControllerTest {
                 .flashSize(4 * 1024 * 1024)
                 .build();
 
-        mockMvc.perform(post("/api/chip-types")
+        mockMvc.perform(post("/api/chip-types").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -120,7 +121,7 @@ class ChipTypeControllerTest {
                 .flashSize(4 * 1024 * 1024)
                 .build();
 
-        mockMvc.perform(post("/api/chip-types")
+        mockMvc.perform(post("/api/chip-types").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(duplicateRequest)))
                 .andExpect(status().isConflict())
@@ -137,7 +138,7 @@ class ChipTypeControllerTest {
                 .flashSize(-100) // Negative flash size
                 .build();
 
-        mockMvc.perform(post("/api/chip-types")
+        mockMvc.perform(post("/api/chip-types").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(invalidRequest)))
                 .andExpect(status().isBadRequest())
@@ -161,7 +162,7 @@ class ChipTypeControllerTest {
                 .flashSize(8 * 1024 * 1024)
                 .build();
 
-        mockMvc.perform(put("/api/chip-types/{id}", created.getId())
+        mockMvc.perform(put("/api/chip-types/{id}", created.getId()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updateRequest)))
                 .andExpect(status().isOk())
@@ -184,7 +185,7 @@ class ChipTypeControllerTest {
                 .flashSize(4 * 1024 * 1024)
                 .build());
 
-        mockMvc.perform(delete("/api/chip-types/{id}", created.getId()))
+        mockMvc.perform(delete("/api/chip-types/{id}", created.getId()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         assertThat(chipTypeRepository.findById(created.getId())).isEmpty();

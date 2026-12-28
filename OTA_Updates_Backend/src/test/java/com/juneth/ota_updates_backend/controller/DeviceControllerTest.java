@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -67,7 +68,7 @@ class DeviceControllerTest {
                 .chipTypeId(chipType.getId())
                 .build();
 
-        mockMvc.perform(post("/api/devices")
+        mockMvc.perform(post("/api/devices").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -101,7 +102,7 @@ class DeviceControllerTest {
                 .chipTypeId(chipType.getId())
                 .build();
 
-        mockMvc.perform(post("/api/devices")
+        mockMvc.perform(post("/api/devices").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(duplicateRequest)))
                 .andExpect(status().isConflict())
@@ -121,7 +122,7 @@ class DeviceControllerTest {
                 .chipTypeId(nonExistentChipTypeId)
                 .build();
 
-        mockMvc.perform(post("/api/devices")
+        mockMvc.perform(post("/api/devices").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isNotFound())
@@ -232,7 +233,7 @@ class DeviceControllerTest {
                 .name("Updated Name")
                 .build();
 
-        mockMvc.perform(put("/api/devices/{id}", created.getId())
+        mockMvc.perform(put("/api/devices/{id}", created.getId()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updateRequest)))
                 .andExpect(status().isOk())
@@ -258,7 +259,7 @@ class DeviceControllerTest {
                 .chipType(chipType)
                 .build());
 
-        mockMvc.perform(post("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()))
+        mockMvc.perform(post("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()).with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id", is(device.getId().toString())))
                 .andExpect(jsonPath("$.groups", hasSize(1)))
@@ -285,11 +286,11 @@ class DeviceControllerTest {
                 .build());
 
         // Add to group first time
-        mockMvc.perform(post("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()))
+        mockMvc.perform(post("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()).with(csrf()))
                 .andExpect(status().isOk());
 
         // Try adding again
-        mockMvc.perform(post("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()))
+        mockMvc.perform(post("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()).with(csrf()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status", is(400)))
                 .andExpect(jsonPath("$.message", containsString("already a member")));
@@ -311,11 +312,11 @@ class DeviceControllerTest {
                 .build());
 
         // Add to group first
-        mockMvc.perform(post("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()))
+        mockMvc.perform(post("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()).with(csrf()))
                 .andExpect(status().isOk());
 
         // Remove from group
-        mockMvc.perform(delete("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()))
+        mockMvc.perform(delete("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()).with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.groups", hasSize(0)));
 
@@ -338,7 +339,7 @@ class DeviceControllerTest {
                 .chipType(chipType)
                 .build());
 
-        mockMvc.perform(delete("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()))
+        mockMvc.perform(delete("/api/devices/{deviceId}/groups/{groupId}", device.getId(), group.getId()).with(csrf()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status", is(400)))
                 .andExpect(jsonPath("$.message", containsString("not a member")));
@@ -358,7 +359,7 @@ class DeviceControllerTest {
                 .chipType(chipType)
                 .build());
 
-        mockMvc.perform(delete("/api/devices/{id}", created.getId()))
+        mockMvc.perform(delete("/api/devices/{id}", created.getId()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         assertThat(deviceRepository.findById(created.getId())).isEmpty();

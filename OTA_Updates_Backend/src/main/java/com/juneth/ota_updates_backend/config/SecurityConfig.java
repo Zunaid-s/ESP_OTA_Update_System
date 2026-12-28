@@ -17,6 +17,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -25,9 +28,11 @@ import java.time.LocalDateTime;
 /**
  * Session-based security configuration for the admin REST API and WebSocket endpoints.
  *
- * <p>ESP32 node endpoints under {@code /api/nodes/**} remain open to Spring Security here because
- * they authenticate per request via {@code X-Device-Api-Key}. {@code POST /api/pairing/claim}
- * authenticates via short-lived {@code tempId}. CSRF is deferred until CLI/dashboard hardening.</p>
+ * <p>Uses {@link CookieCsrfTokenRepository#withHttpOnlyFalse()} with a plain
+ * {@link CsrfTokenRequestAttributeHandler} so CLI and browser clients can read the
+ * {@code XSRF-TOKEN} cookie and echo it back via the {@code X-XSRF-TOKEN} header on
+ * state-changing requests. Stateless device endpoints ({@code /api/nodes/**},
+ * {@code POST /api/pairing/claim}) and {@code POST /api/auth/login} are CSRF-exempt.</p>
  */
 @Configuration
 @EnableWebSecurity
@@ -49,16 +54,27 @@ public class SecurityConfig {
     }
 
     @Bean
+    public CsrfTokenRepository csrfTokenRepository() {
+        return CookieCsrfTokenRepository.withHttpOnlyFalse();
+    }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             SecurityContextRepository securityContextRepository,
+            CsrfTokenRepository csrfTokenRepository,
             ObjectMapper objectMapper) throws Exception {
+        CsrfTokenRequestAttributeHandler csrfHandler = new CsrfTokenRequestAttributeHandler();
         http
-                .csrf(csrf -> csrf.disable())
+                .csrf(csrf -> csrf
+                        .csrfTokenRepository(csrfTokenRepository)
+                        .csrfTokenRequestHandler(csrfHandler)
+                        .ignoringRequestMatchers("/api/nodes/**", "/api/pairing/claim", "/api/auth/login"))
                 .cors(cors -> cors.disable())
                 .securityContext(ctx -> ctx.securityContextRepository(securityContextRepository))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/pairing/claim").permitAll()
                         .requestMatchers("/api/nodes/**").permitAll()

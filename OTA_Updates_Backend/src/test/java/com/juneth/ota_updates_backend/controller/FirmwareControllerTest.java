@@ -27,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -62,7 +63,7 @@ class FirmwareControllerTest {
                 DUMMY_FIRMWARE_BYTES
         );
 
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
@@ -116,7 +117,7 @@ class FirmwareControllerTest {
                 objectMapper.writeValueAsBytes(metadata)
         );
 
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .file(metadataPart))
                 .andExpect(status().isCreated())
@@ -141,7 +142,7 @@ class FirmwareControllerTest {
                 DUMMY_FIRMWARE_BYTES
         );
 
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", "v1.0.0")
                         .param("chipTypeId", chipType.getId().toString())
@@ -163,7 +164,7 @@ class FirmwareControllerTest {
                 "THIS_IS_NOT_A_BIN_FILE".getBytes()
         );
 
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(txtFile)
                         .param("version", "v1.0.0")
                         .param("chipTypeId", chipType.getId().toString())
@@ -185,7 +186,7 @@ class FirmwareControllerTest {
                 new byte[0]
         );
 
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(emptyFile)
                         .param("version", "v1.0.0")
                         .param("chipTypeId", chipType.getId().toString())
@@ -209,7 +210,7 @@ class FirmwareControllerTest {
         );
 
         // Upload first time
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile1)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
@@ -224,7 +225,7 @@ class FirmwareControllerTest {
         );
 
         // Upload second time with same version & chip type
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile2)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
@@ -249,7 +250,7 @@ class FirmwareControllerTest {
         );
 
         // Upload for NodeMCU-32S
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", sharedVersion)
                         .param("chipTypeId", nodeMcu.getId().toString())
@@ -257,7 +258,7 @@ class FirmwareControllerTest {
                 .andExpect(status().isCreated());
 
         // Upload for ESP32-C3 with the same version
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", sharedVersion)
                         .param("chipTypeId", esp32C3.getId().toString())
@@ -277,7 +278,7 @@ class FirmwareControllerTest {
                 DUMMY_FIRMWARE_BYTES
         );
 
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", "v1.0.0")
                         .param("chipTypeId", nonExistentChipTypeId.toString())
@@ -300,7 +301,7 @@ class FirmwareControllerTest {
                 "LOOKUP_TEST_BYTES".getBytes()
         );
 
-        String responseStr = mockMvc.perform(multipart("/api/firmware/upload")
+        String responseStr = mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
@@ -344,7 +345,7 @@ class FirmwareControllerTest {
                 DUMMY_FIRMWARE_BYTES
         );
 
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
@@ -371,7 +372,7 @@ class FirmwareControllerTest {
                 DUMMY_FIRMWARE_BYTES
         );
 
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
@@ -410,7 +411,7 @@ class FirmwareControllerTest {
                 DUMMY_FIRMWARE_BYTES
         );
 
-        mockMvc.perform(multipart("/api/firmware/upload")
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", uniqueVersion)
                         .param("chipTypeId", chipType.getId().toString())
@@ -437,7 +438,7 @@ class FirmwareControllerTest {
                 DUMMY_FIRMWARE_BYTES
         );
 
-        String responseStr = mockMvc.perform(multipart("/api/firmware/upload")
+        String responseStr = mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
@@ -454,7 +455,7 @@ class FirmwareControllerTest {
                 .description("Updated production description")
                 .build();
 
-        mockMvc.perform(put("/api/firmware/{id}", id)
+        mockMvc.perform(put("/api/firmware/{id}", id).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updateRequest)))
                 .andExpect(status().isOk())
@@ -480,7 +481,7 @@ class FirmwareControllerTest {
                 "DELETE_ME_BINARY_DATA".getBytes()
         );
 
-        String responseStr = mockMvc.perform(multipart("/api/firmware/upload")
+        String responseStr = mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
@@ -495,7 +496,7 @@ class FirmwareControllerTest {
         Path filePath = Path.of(saved.getFilePath());
         assertThat(Files.exists(filePath)).isTrue();
 
-        mockMvc.perform(delete("/api/firmware/{id}", id))
+        mockMvc.perform(delete("/api/firmware/{id}", id).with(csrf()))
                 .andExpect(status().isNoContent());
 
         assertThat(firmwareImageRepository.findById(firmwareId)).isEmpty();
@@ -507,7 +508,7 @@ class FirmwareControllerTest {
     void shouldReturn404WhenDeletingNonExistentFirmware() throws Exception {
         UUID nonExistentId = UUID.randomUUID();
 
-        mockMvc.perform(delete("/api/firmware/{id}", nonExistentId))
+        mockMvc.perform(delete("/api/firmware/{id}", nonExistentId).with(csrf()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status", is(404)))
                 .andExpect(jsonPath("$.message", containsString(nonExistentId.toString())));

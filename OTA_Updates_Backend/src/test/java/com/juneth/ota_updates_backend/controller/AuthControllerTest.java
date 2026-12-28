@@ -3,6 +3,7 @@ package com.juneth.ota_updates_backend.controller;
 import com.juneth.ota_updates_backend.dto.request.LoginRequest;
 import com.juneth.ota_updates_backend.entity.AdminUser;
 import com.juneth.ota_updates_backend.repository.AdminUserRepository;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -111,6 +112,10 @@ class AuthControllerTest {
         MockHttpSession session = (MockHttpSession) loginResult.getRequest().getSession(false);
         assertThat(session).isNotNull();
 
+        Cookie xsrfCookie = loginResult.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(xsrfCookie).isNotNull();
+        assertThat(xsrfCookie.getValue()).isNotBlank();
+
         mockMvc.perform(get("/api/auth/me").session(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.username", is("testadmin")));
@@ -118,13 +123,83 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/chip-types").session(session))
                 .andExpect(status().isOk());
 
+        // Logout without CSRF token must be rejected with 403
         mockMvc.perform(post("/api/auth/logout").session(session))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status", is(403)));
+
+        // Logout with matching cookie + X-XSRF-TOKEN header succeeds and invalidates session
+        mockMvc.perform(post("/api/auth/logout")
+                        .session(session)
+                        .cookie(xsrfCookie)
+                        .header("X-XSRF-TOKEN", xsrfCookie.getValue()))
                 .andExpect(status().isOk());
 
         assertThat(session.isInvalid()).isTrue();
 
         mockMvc.perform(get("/api/chip-types"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("GET /api/auth/csrf issues XSRF-TOKEN cookie and mutating admin requests enforce it")
+    void shouldEnforceCsrfOnMutatingAdminRequests() throws Exception {
+        MvcResult csrfResult = mockMvc.perform(get("/api/auth/csrf"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.headerName", is("X-XSRF-TOKEN")))
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andReturn();
+
+        Cookie xsrfCookie = csrfResult.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(xsrfCookie).isNotNull();
+
+        LoginRequest loginReq = LoginRequest.builder()
+                .username("testadmin")
+                .password("secret123")
+                .build();
+
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(loginReq)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        MockHttpSession session = (MockHttpSession) loginResult.getRequest().getSession(false);
+        Cookie sessionXsrf = loginResult.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(session).isNotNull();
+        assertThat(sessionXsrf).isNotNull();
+
+        String payload = """
+                {"name":"ESP32-CSRF-TEST","description":"csrf test board","flashSize":4194304}
+                """;
+
+        // Missing CSRF header -> 403
+        mockMvc.perform(post("/api/chip-types")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status", is(403)));
+
+        // Mismatched CSRF header -> 403
+        mockMvc.perform(post("/api/chip-types")
+                        .session(session)
+                        .cookie(sessionXsrf)
+                        .header("X-XSRF-TOKEN", "wrong-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status", is(403)));
+
+        // Matching cookie + X-XSRF-TOKEN header -> 201
+        mockMvc.perform(post("/api/chip-types")
+                        .session(session)
+                        .cookie(sessionXsrf)
+                        .header("X-XSRF-TOKEN", sessionXsrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.name", is("ESP32-CSRF-TEST")));
     }
 
     @Test

@@ -34,6 +34,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -251,7 +252,7 @@ class NodeUpdateControllerTest {
                 }
                 """.formatted(mixedGroup.getId(), nodeMcuFirmware.getId());
 
-        String response = mockMvc.perform(post("/api/update-assignments")
+        String response = mockMvc.perform(post("/api/update-assignments").with(csrf())
                         .contentType("application/json")
                         .content(body))
                 .andExpect(status().isCreated())

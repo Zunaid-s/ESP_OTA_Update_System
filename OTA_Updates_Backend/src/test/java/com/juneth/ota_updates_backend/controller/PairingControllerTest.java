@@ -34,6 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -90,7 +91,7 @@ class PairingControllerTest {
                 .ttlMinutes(10)
                 .build();
 
-        String body = mockMvc.perform(post("/api/pairing/initiate")
+        String body = mockMvc.perform(post("/api/pairing/initiate").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isCreated())
@@ -207,7 +208,7 @@ class PairingControllerTest {
     void shouldCancelPendingSession() throws Exception {
         String tempId = initiateAndGetTempId("Cancel-Me", Set.of());
 
-        mockMvc.perform(delete("/api/pairing/{tempId}", tempId))
+        mockMvc.perform(delete("/api/pairing/{tempId}", tempId).with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("CANCELLED")));
 
@@ -234,7 +235,7 @@ class PairingControllerTest {
         mockMvc.perform(get("/api/pairing/ZZZZ9999"))
                 .andExpect(status().isNotFound());
 
-        mockMvc.perform(post("/api/pairing/initiate")
+        mockMvc.perform(post("/api/pairing/initiate").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(InitiatePairingRequest.builder()
                                 .name("Bad-Chip")

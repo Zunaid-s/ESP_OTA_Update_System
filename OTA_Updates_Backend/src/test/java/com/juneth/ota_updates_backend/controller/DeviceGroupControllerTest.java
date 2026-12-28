@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -87,7 +88,7 @@ class DeviceGroupControllerTest {
                 .description("Devices deployed in the living room")
                 .build();
 
-        mockMvc.perform(post("/api/device-groups")
+        mockMvc.perform(post("/api/device-groups").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -107,7 +108,7 @@ class DeviceGroupControllerTest {
                 .description("Duplicate group attempt")
                 .build();
 
-        mockMvc.perform(post("/api/device-groups")
+        mockMvc.perform(post("/api/device-groups").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(duplicateRequest)))
                 .andExpect(status().isConflict())
@@ -124,7 +125,7 @@ class DeviceGroupControllerTest {
                 .description("No name provided")
                 .build();
 
-        mockMvc.perform(post("/api/device-groups")
+        mockMvc.perform(post("/api/device-groups").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(invalidRequest)))
                 .andExpect(status().isBadRequest())
@@ -158,7 +159,7 @@ class DeviceGroupControllerTest {
                 .description("Updated description")
                 .build();
 
-        mockMvc.perform(put("/api/device-groups/{id}", created.getId())
+        mockMvc.perform(put("/api/device-groups/{id}", created.getId()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updateRequest)))
                 .andExpect(status().isOk())
@@ -180,7 +181,7 @@ class DeviceGroupControllerTest {
                 .description("Will be deleted")
                 .build());
 
-        mockMvc.perform(delete("/api/device-groups/{id}", created.getId()))
+        mockMvc.perform(delete("/api/device-groups/{id}", created.getId()).with(csrf()))
                 .andExpect(status().isNoContent());
 
         assertThat(deviceGroupRepository.findById(created.getId())).isEmpty();
