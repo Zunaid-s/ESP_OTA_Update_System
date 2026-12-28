@@ -72,6 +72,16 @@ public class UpdateHistoryService {
 
     @Transactional
     public UpdateHistoryResponse recordProgress(RecordUpdateProgressRequest request, Device device) {
+        if (request.assignmentId() == null) {
+            throw new InvalidOperationException("Assignment ID is required to record update progress");
+        }
+        if (request.firmwareImageId() == null) {
+            throw new InvalidOperationException("Firmware image ID is required to record update progress");
+        }
+        if (request.status() == null) {
+            throw new InvalidOperationException("Update history status is required");
+        }
+
         UpdateAssignment assignment = assignmentRepository.findById(request.assignmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("UpdateAssignment", request.assignmentId()));
 
@@ -88,6 +98,7 @@ public class UpdateHistoryService {
             }
         }
 
+        UpdateHistory saved;
         if (open != null) {
             // If new status is STARTED and abandonPrevious is true, close old row as FAILED
             if (request.status() == UpdateHistoryStatus.STARTED && request.isAbandonPrevious()) {
@@ -96,11 +107,17 @@ public class UpdateHistoryService {
                 open.setCompletedAt(LocalDateTime.now());
                 historyRepository.save(open);
 
+                UpdateAssignment previousAssignment = open.getUpdateAssignment();
+                if (previousAssignment != null && !previousAssignment.getId().equals(assignment.getId())) {
+                    updateTargetStatus(previousAssignment.getId(), device.getId(), UpdateHistoryStatus.FAILED);
+                    updateAssignmentStatus(previousAssignment);
+                }
+
                 // Start a new row
                 UpdateHistory newHistory = historyMapper.toEntity(request, device, assignment, firmwareImage);
                 newHistory.setStartedAt(LocalDateTime.now());
                 newHistory.setStatus(UpdateHistoryStatus.STARTED);
-                return historyMapper.toResponse(historyRepository.save(newHistory));
+                saved = historyRepository.save(newHistory);
             } else {
                 validateTransition(open.getStatus(), request.status());
                 open.setStatus(request.status());
@@ -110,9 +127,7 @@ public class UpdateHistoryService {
                 if (isTerminal(request.status())) {
                     open.setCompletedAt(LocalDateTime.now());
                 }
-                UpdateHistory saved = historyRepository.save(open);
-                updateAssignmentStatus(assignment);
-                return historyMapper.toResponse(saved);
+                saved = historyRepository.save(open);
             }
         } else {
             // No open row — must start with STARTED
@@ -124,10 +139,22 @@ public class UpdateHistoryService {
             UpdateHistory newHistory = historyMapper.toEntity(request, device, assignment, firmwareImage);
             newHistory.setStartedAt(LocalDateTime.now());
             newHistory.setStatus(UpdateHistoryStatus.STARTED);
-            UpdateHistory saved = historyRepository.save(newHistory);
-            updateAssignmentStatus(assignment);
-            return historyMapper.toResponse(saved);
+            saved = historyRepository.save(newHistory);
         }
+
+        updateTargetStatus(assignment.getId(), device.getId(), saved.getStatus());
+        updateAssignmentStatus(assignment);
+
+        if (saved.getStatus() == UpdateHistoryStatus.SUCCESS) {
+            String newVersion = (request.newVersion() != null && !request.newVersion().isBlank())
+                    ? request.newVersion()
+                    : firmwareImage.getVersion();
+            device.setCurrentFirmwareVersion(newVersion);
+            device.setLastSeenAt(LocalDateTime.now());
+            deviceRepository.save(device);
+        }
+
+        return historyMapper.toResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -241,6 +268,14 @@ public class UpdateHistoryService {
     }
 
     // --- Helpers ---
+
+    private void updateTargetStatus(UUID assignmentId, UUID deviceId, UpdateHistoryStatus status) {
+        targetRepository.findByUpdateAssignmentIdAndDeviceId(assignmentId, deviceId)
+                .ifPresent(target -> {
+                    target.setLastReportedStatus(status);
+                    targetRepository.save(target);
+                });
+    }
 
     private UpdateHistory createHistoryEntity(
             RecordUpdateProgressRequest request, Device device,

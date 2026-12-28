@@ -266,6 +266,8 @@ Immutable Java records encapsulating incoming JSON payloads with Jakarta Bean Va
 | `UpdateFirmwareRequest` | Update mutable firmware metadata | Max 1000 chars description, boolean `isGeneric` |
 | `CreateUpdateAssignmentRequest`| Schedule an update | `@NotNull` firmwareImageId; `@AssertTrue` XOR (`deviceId` vs `groupId`); optional confirmation flags `confirmOverride`, `confirmUncoveredBoards` *(Stage 12)*, and `abandonPrevious` *(Stage 13)* |
 | `RecordUpdateProgressRequest` | ESP32 update progress report | `@NotNull` `status`; optional `assignmentId`, `firmwareImageId`, `previousVersion`, `newVersion`, `errorMessage`, `abandonPrevious` (`isAbandonPrevious()`). Device is resolved from `X-Device-Api-Key` header, not the body *(Stage 13)* |
+| `MqttProgressMessage` | Inbound MQTT progress report *(Stage 16)* | `apiKey` (must match topic `device_id`) + `assignmentId`, `firmwareImageId`, `status`, `previousVersion`, `newVersion`, `errorMessage`, `abandonPrevious`; `toProgressRequest()` |
+| `MqttStatusMessage` | Inbound MQTT heartbeat/telemetry *(Stage 16)* | `apiKey` (must match topic `device_id`) + `macAddress`, `currentFirmwareVersion`, `status`, `freeHeap`, `rssi` |
 | `NodeStatusReport` | Heartbeat & telemetry from node | MAC address, firmware version, status, freeHeap, RSSI |
 
 ---
@@ -376,19 +378,24 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - Disables CSRF and CORS for headless API calls and CLI testing.
   - Configures `SecurityFilterChain` permitting all HTTP requests during development.
 
-### `MqttTopics.java` *(Stage 15)*
-- **Purpose:** Central helper for per-device MQTT topic names.
+### `MqttTopics.java` *(Stages 15 & 16)*
+- **Purpose:** Central helper for per-device MQTT topic names and parsing.
 - **Topics:**
   - `deviceNotify(UUID deviceId)` → `ota/{device_id}/notify`
   - `deviceProgress(UUID deviceId)` → `ota/{device_id}/progress`
+  - `deviceStatus(UUID deviceId)` → `ota/{device_id}/status`
+  - `PROGRESS_WILDCARD` → `ota/+/progress`
+  - `STATUS_WILDCARD` → `ota/+/status`
+- **Helpers:** `extractDeviceId(String topic)`, `isProgressTopic(String topic)`, `isStatusTopic(String topic)`.
 - Group rollouts do **not** use a shared group notify topic — notifications fan out individually to each compatible node's `ota/{device_id}/notify` topic.
 
-### `MqttConfig.java` *(Stage 15)*
-- **Purpose:** Configures the outbound MQTT client factory and Spring Integration channel/handler.
+### `MqttConfig.java` *(Stages 15 & 16)*
+- **Purpose:** Configures both outbound and inbound MQTT Spring Integration channels and adapters.
 - **Key Responsibilities:**
   - Guarded by `@ConditionalOnProperty(name = "app.mqtt.enabled", havingValue = "true", matchIfMissing = true)` so tests can disable broker connections cleanly.
   - Configures `DefaultMqttPahoClientFactory` (`tcp://{broker-host}:{broker-port}`, auto-reconnect, clean session).
-  - Exposes `mqttOutboundChannel` (`DirectChannel`) and `MqttPahoMessageHandler` (`async = true`, default QoS `1`, `retained = false`).
+  - Outbound: `mqttOutboundChannel` (`DirectChannel`) and `MqttPahoMessageHandler` (`async = true`, default QoS `1`, `retained = false`).
+  - Inbound: `mqttInboundChannel` (`DirectChannel`), `MqttPahoMessageDrivenChannelAdapter` (client ID `${app.mqtt.client-id}-inbound`, subscribed to `ota/+/progress` and `ota/+/status`, QoS `1`), and `@ServiceActivator` routing to `MqttSubscriberService.handleInboundMessage(...)`.
 
 ---
 
@@ -480,6 +487,13 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `publishDeviceUpdate(UUID deviceId, UpdateNotificationPayload)`: Serializes payload and sends to `ota/{device_id}/notify` with QoS `1` and `retained = false`; skips cleanly when `app.mqtt.enabled=false` and logs broker errors without throwing.
   - `publishToDevices(Collection<UUID> deviceIds, UpdateNotificationPayload)`: Fans out notifications to every individual compatible node (used for group rollouts).
 
+### `MqttSubscriberService.java` *(Stage 16)*
+- **Purpose:** Consumes inbound MQTT messages on `ota/+/progress` and `ota/+/status` with per-message API key verification.
+- **Key Responsibilities:**
+  - `handleInboundMessage(Message<?>)`: Routes incoming messages by topic (`isProgressTopic` / `isStatusTopic`).
+  - `handleProgressMessage(String topic, String jsonPayload)`: Parses `MqttProgressMessage`, verifies `apiKey` matches topic `device_id` and device is not archived, and delegates to `UpdateHistoryService.recordProgress(...)` (safely logs malformed JSON, missing resources, and invalid state transitions).
+  - `handleStatusMessage(String topic, String jsonPayload)`: Parses `MqttStatusMessage`, verifies `apiKey` matches topic `device_id` and device is not archived, and updates `lastSeenAt`, `currentFirmwareVersion` (if non-blank), and `status` (if non-null).
+
 ### `UpdateHistoryService.java` *(Stage 13)*
 - **Purpose:** Manages device update progress reporting, history queries, rollout outcome aggregation, retries, and settlement of partially completed rollouts.
 - **Key Responsibilities:**
@@ -494,7 +508,8 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
     - If an open row exists and `status == STARTED` with `abandonPrevious=true`, closes the old row as `FAILED` (`"interrupted — node restarted mid-update"`) and opens a new `STARTED` row.
     - Otherwise enforces strict progression: `STARTED → DOWNLOADING → DOWNLOADED → APPLYING → SUCCESS / FAILED / ROLLED_BACK` (throwing `InvalidOperationException` on invalid jumps or backward transitions).
     - If no open row exists, requires the initial report to be `STARTED`.
-    - Sets `completedAt` on terminal statuses and recalculates the parent assignment status via `updateAssignmentStatus(...)` (using `UpdateAssignmentTarget` rows).
+    - Sets `completedAt` on terminal statuses, **updates `UpdateAssignmentTarget.lastReportedStatus`**, and recalculates the parent assignment status via `updateAssignmentStatus(...)` *(Stage 16)*.
+    - On `SUCCESS`, updates `device.currentFirmwareVersion` (preferring `newVersion`, falling back to `firmwareImage.getVersion()`) and `device.lastSeenAt` *(Stage 16)*.
   - `getAssignmentOutcome(UUID)`: Builds `AssignmentOutcomeResponse` from frozen `UpdateAssignmentTarget` rows and latest `UpdateHistory` entries, including `deviceArchived` flags and offering settlement options (`RETRY_FAILED`, `LEAVE_AS_IS`, `UPDATE_INDIVIDUALLY`) when status is `PARTIALLY_COMPLETED`.
   - `retryFailed(UUID)`: Re-arms a `FAILED` or `PARTIALLY_COMPLETED` assignment back to `PENDING` and returns its updated outcome.
   - `settleAssignment(UUID, String action)`: Settles a `PARTIALLY_COMPLETED` assignment (`LEAVE_AS_IS` retains current state; `UPDATE_INDIVIDUALLY` transitions status to `COMPLETED`; other actions throw `InvalidOperationException`).

@@ -1,5 +1,6 @@
 package com.juneth.ota_updates_backend.config;
 
+import com.juneth.ota_updates_backend.service.MqttSubscriberService;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -9,7 +10,9 @@ import org.springframework.integration.annotation.ServiceActivator;
 import org.springframework.integration.channel.DirectChannel;
 import org.springframework.integration.mqtt.core.DefaultMqttPahoClientFactory;
 import org.springframework.integration.mqtt.core.MqttPahoClientFactory;
+import org.springframework.integration.mqtt.inbound.MqttPahoMessageDrivenChannelAdapter;
 import org.springframework.integration.mqtt.outbound.MqttPahoMessageHandler;
+import org.springframework.integration.mqtt.support.DefaultPahoMessageConverter;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.MessageHandler;
 
@@ -53,5 +56,33 @@ public class MqttConfig {
         handler.setDefaultQos(defaultQos);
         handler.setDefaultRetained(false);
         return handler;
+    }
+
+    @Bean
+    public MessageChannel mqttInboundChannel() {
+        return new DirectChannel();
+    }
+
+    @Bean
+    public MqttPahoMessageDrivenChannelAdapter mqttInboundAdapter(
+            MqttPahoClientFactory mqttClientFactory,
+            MessageChannel mqttInboundChannel) {
+        MqttPahoMessageDrivenChannelAdapter adapter = new MqttPahoMessageDrivenChannelAdapter(
+                clientId + "-inbound",
+                mqttClientFactory,
+                MqttTopics.PROGRESS_WILDCARD,
+                MqttTopics.STATUS_WILDCARD
+        );
+        adapter.setCompletionTimeout(5000);
+        adapter.setConverter(new DefaultPahoMessageConverter());
+        adapter.setQos(defaultQos);
+        adapter.setOutputChannel(mqttInboundChannel);
+        return adapter;
+    }
+
+    @Bean
+    @ServiceActivator(inputChannel = "mqttInboundChannel")
+    public MessageHandler mqttInboundHandler(MqttSubscriberService mqttSubscriberService) {
+        return mqttSubscriberService::handleInboundMessage;
     }
 }
