@@ -27,6 +27,7 @@ class ApiError(Exception):
         message: str,
         path: str | None = None,
         validation_errors: dict[str, str] | None = None,
+        payload: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -34,6 +35,7 @@ class ApiError(Exception):
         self.message = message
         self.path = path
         self.validation_errors = validation_errors or {}
+        self.payload = payload
 
     def format_message(self) -> str:
         prefix = f"HTTP {self.status_code}" if self.status_code else "Network error"
@@ -138,6 +140,7 @@ class ApiClient:
                 message=str(body.get("message") or response.reason_phrase or "Request failed"),
                 path=body.get("path"),
                 validation_errors=body.get("validationErrors") or {},
+                payload=body,
             )
         return ApiError(response.status_code, response.reason_phrase or "Error", str(body))
 
@@ -160,6 +163,8 @@ class ApiClient:
         path: str,
         *,
         json: Any = None,
+        data: dict[str, Any] | None = None,
+        files: Any = None,
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         include_csrf: bool = True,
@@ -180,6 +185,8 @@ class ApiClient:
                 upper_method,
                 path,
                 json=json,
+                data=data,
+                files=files,
                 params=params,
                 headers=req_headers,
             )
@@ -200,9 +207,20 @@ class ApiClient:
         path: str,
         *,
         json: Any = None,
+        data: dict[str, Any] | None = None,
+        files: Any = None,
+        params: dict[str, Any] | None = None,
         include_csrf: bool = True,
     ) -> httpx.Response:
-        return self.request("POST", path, json=json, include_csrf=include_csrf)
+        return self.request(
+            "POST",
+            path,
+            json=json,
+            data=data,
+            files=files,
+            params=params,
+            include_csrf=include_csrf,
+        )
 
     def put(self, path: str, *, json: Any = None) -> httpx.Response:
         return self.request("PUT", path, json=json)

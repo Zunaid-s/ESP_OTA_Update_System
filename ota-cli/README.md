@@ -41,9 +41,26 @@ ota pairing initiate --name new-node --chip-type NodeMCU-32S --group lab-bench -
 ota pairing list
 ota pairing get <temp-id>
 ota pairing cancel <temp-id>
+
+# Firmware, assignments, and update history
+ota firmware upload ./firmware.bin --version 1.2.0 --chip-type NodeMCU-32S --signature <sig> --description "Release"
+ota firmware list --chip-type NodeMCU-32S
+ota firmware get <firmware-id>
+
+ota assignments create --firmware-id <firmware-id> --group lab-bench
+ota assignments create --firmware-id <firmware-id> --group lab-bench --confirm-override --confirm-uncovered-boards
+ota assignments list --group lab-bench
+ota assignments cancel <assignment-id>
+
+ota history list --assignment-id <assignment-id>
+ota history outcome <assignment-id>
+ota history retry <assignment-id>
+ota history settle <assignment-id> --action LEAVE_AS_IS
 ```
 
 Read, create, and update commands accept `--json` for raw JSON output; destructive commands prompt unless `--yes` is passed. You can also override the server URL per command with `--url` or via the `OTA_BASE_URL` environment variable, and override the config directory with `OTA_CLI_CONFIG_DIR`.
+
+For the full command reference (all arguments, flags, endpoints, conflict handling, and examples), see [CLI_COMMANDS.md](../CLI_COMMANDS.md).
 
 ## Tests
 
