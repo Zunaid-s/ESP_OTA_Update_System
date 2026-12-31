@@ -6,6 +6,7 @@ import com.juneth.ota_updates_backend.dto.response.DeviceResponse;
 import com.juneth.ota_updates_backend.entity.ChipType;
 import com.juneth.ota_updates_backend.entity.Device;
 import com.juneth.ota_updates_backend.entity.DeviceGroup;
+import com.juneth.ota_updates_backend.entity.PairingSession;
 import com.juneth.ota_updates_backend.entity.UpdateAssignment;
 import com.juneth.ota_updates_backend.enums.UpdateAssignmentStatus;
 import com.juneth.ota_updates_backend.exception.DuplicateResourceException;
@@ -15,7 +16,10 @@ import com.juneth.ota_updates_backend.mapper.DeviceMapper;
 import com.juneth.ota_updates_backend.repository.ChipTypeRepository;
 import com.juneth.ota_updates_backend.repository.DeviceGroupRepository;
 import com.juneth.ota_updates_backend.repository.DeviceRepository;
+import com.juneth.ota_updates_backend.repository.PairingSessionRepository;
 import com.juneth.ota_updates_backend.repository.UpdateAssignmentRepository;
+import com.juneth.ota_updates_backend.repository.UpdateAssignmentTargetRepository;
+import com.juneth.ota_updates_backend.repository.UpdateHistoryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -35,6 +39,9 @@ public class DeviceService {
     private final ChipTypeRepository chipTypeRepository;
     private final DeviceGroupRepository deviceGroupRepository;
     private final UpdateAssignmentRepository updateAssignmentRepository;
+    private final UpdateAssignmentTargetRepository updateAssignmentTargetRepository;
+    private final UpdateHistoryRepository updateHistoryRepository;
+    private final PairingSessionRepository pairingSessionRepository;
     private final DeviceMapper deviceMapper;
 
     @Transactional
@@ -159,6 +166,35 @@ public class DeviceService {
 
         if (!pending.isEmpty() || !inProgress.isEmpty()) {
             throw new InvalidOperationException("Cannot delete Device because it has active update assignments");
+        }
+
+        if (updateHistoryRepository.existsByDeviceId(id)) {
+            throw new InvalidOperationException(
+                    "Cannot permanently delete Device because it has update history records. Archive it instead.");
+        }
+
+        // Remove frozen target snapshots and non-active direct assignments that have no history audit trail.
+        List<UpdateAssignment> directAssignments = updateAssignmentRepository.findByDeviceId(id);
+        for (UpdateAssignment assignment : directAssignments) {
+            if (updateHistoryRepository.countByUpdateAssignmentId(assignment.getId()) > 0) {
+                throw new InvalidOperationException(
+                        "Cannot permanently delete Device because an assignment referencing it has update history records.");
+            }
+        }
+        updateAssignmentTargetRepository.deleteByDeviceId(id);
+        if (!directAssignments.isEmpty()) {
+            updateAssignmentRepository.deleteAll(directAssignments);
+        }
+        updateAssignmentTargetRepository.flush();
+        updateAssignmentRepository.flush();
+
+        // Unlink any pairing sessions referencing this device while keeping the CLAIMED audit record.
+        List<PairingSession> linkedSessions = pairingSessionRepository.findByDeviceId(id);
+        if (!linkedSessions.isEmpty()) {
+            for (PairingSession session : linkedSessions) {
+                session.setDevice(null);
+            }
+            pairingSessionRepository.saveAllAndFlush(linkedSessions);
         }
 
         deviceRepository.delete(device);

@@ -18,4 +18,6 @@ public interface PairingSessionRepository extends JpaRepository<PairingSession, 
     List<PairingSession> findAllByOrderByCreatedAtDesc();
 
     List<PairingSession> findByStatus(PairingStatus status);
+
+    List<PairingSession> findByDeviceId(UUID deviceId);
 }

@@ -389,8 +389,8 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
 - **Purpose:** Thrown when a business logic precondition is violated (e.g., attempting to delete a chip type with active devices attached).
 - **HTTP Status:** `400 Bad Request`.
 
-### `GlobalExceptionHandler.java`
-- **Purpose:** Centralized `@RestControllerAdvice` that intercepts all controller exceptions and converts them into uniform, structured `ErrorResponse` JSON bodies with timestamps, HTTP status codes, error names, human-readable messages, request paths, and optional field-level validation breakdowns. Also handles Spring Security `AccessDeniedException` (`403 Forbidden`, added in Stage 17).
+### `GlobalExceptionHandler.java` *(updated Stage 31)*
+- **Purpose:** Centralized `@RestControllerAdvice` that intercepts all controller exceptions and converts them into uniform, structured `ErrorResponse` JSON bodies with timestamps, HTTP status codes, error names, human-readable messages, request paths, and optional field-level validation breakdowns. Also handles Spring Security `AccessDeniedException` (`403 Forbidden`, Stage 17) and `MaxUploadSizeExceededException` (`413 Content Too Large`, Stage 31; multipart limit raised to `16MB` in `application.yaml`).
 
 ---
 

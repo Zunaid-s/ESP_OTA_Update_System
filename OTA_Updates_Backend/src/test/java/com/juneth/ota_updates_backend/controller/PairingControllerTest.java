@@ -253,4 +253,33 @@ class PairingControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].tempId", hasItem(tempId)));
     }
+
+    @Test
+    @DisplayName("DELETE /api/devices/{id} unlinks pairing sessions instead of failing with FK 409")
+    void shouldDeletePairedDeviceWithoutForeignKeyConflict() throws Exception {
+        String tempId = initiateAndGetTempId("Deletable-Node", Set.of());
+        String mac = randomMac();
+
+        String claimBody = mockMvc.perform(post("/api/pairing/claim")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(ClaimPairingRequest.builder()
+                                .tempId(tempId)
+                                .macAddress(mac)
+                                .build())))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        UUID deviceId = UUID.fromString(objectMapper.readTree(claimBody).get("deviceId").asText());
+
+        mockMvc.perform(delete("/api/devices/{id}", deviceId).with(csrf()))
+                .andExpect(status().isNoContent());
+
+        assertThat(deviceRepository.findById(deviceId)).isEmpty();
+        PairingSession session = pairingSessionRepository.findByTempId(tempId).orElseThrow();
+        assertThat(session.getStatus()).isEqualTo(PairingStatus.CLAIMED);
+        assertThat(session.getDevice()).isNull();
+        assertThat(session.getClaimedMacAddress()).isEqualTo(mac);
+    }
 }

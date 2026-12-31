@@ -34,4 +34,6 @@ public interface UpdateAssignmentTargetRepository extends JpaRepository<UpdateAs
     List<UpdateAssignmentTarget> findArchivedTargets(@Param("assignmentId") UUID assignmentId);
 
     void deleteByUpdateAssignmentId(UUID assignmentId);
+
+    void deleteByDeviceId(UUID deviceId);
 }

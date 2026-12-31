@@ -18,6 +18,10 @@ spring:
     enabled: true
     locations: classpath:db/migration
     baseline-on-migrate: true
+  servlet:
+    multipart:
+      max-file-size: 16MB
+      max-request-size: 16MB
 
 springdoc:
   api-docs:
@@ -45,10 +49,8 @@ app:
     broker-port: 1883
     client-id: ota-updates-backend
     qos: 1
-    username: ota_user
-    password: ota_password
-#    username: ${MQTT_USERNAME:}
-#    password: ${MQTT_PASSWORD:}
+    username: ${MQTT_USERNAME:}
+    password: ${MQTT_PASSWORD:}
   pairing:
     advertised-mqtt-host: ${MQTT_ADVERTISED_HOST:}
   auth:
@@ -56,3 +58,5 @@ app:
     admin-password: ${ADMIN_PASSWORD:admin123}
   signing:
     key-env-var: OTA_SIGNING_KEY
+#  seeder:
+#    enabled: true

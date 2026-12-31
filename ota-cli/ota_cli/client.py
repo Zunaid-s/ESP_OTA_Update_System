@@ -93,7 +93,8 @@ class ApiClient:
         return self._session
 
     def _current_cookie(self, name: str) -> str | None:
-        for cookie in self._client.cookies.jar:
+        # Iterate in reverse so a freshly set cookie overrides any older duplicate.
+        for cookie in reversed(list(self._client.cookies.jar)):
             if cookie.name == name and cookie.value:
                 return cookie.value
         return None
@@ -233,6 +234,9 @@ class ApiClient:
 
     def login(self, username: str, password: str) -> dict[str, Any]:
         """Authenticate against POST /api/auth/login and persist session + CSRF cookies."""
+        # Clear any stale cookies from a prior session before authenticating again.
+        self._client.cookies.clear()
+        self._session = None
         response = self.post(
             "/api/auth/login",
             json={"username": username, "password": password},

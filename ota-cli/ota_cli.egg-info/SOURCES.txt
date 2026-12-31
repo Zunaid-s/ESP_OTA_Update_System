@@ -4,6 +4,9 @@ ota_cli/__init__.py
 ota_cli/client.py
 ota_cli/config.py
 ota_cli/main.py
+ota_cli/output.py
+ota_cli/resolvers.py
+ota_cli/signing.py
 ota_cli.egg-info/PKG-INFO
 ota_cli.egg-info/SOURCES.txt
 ota_cli.egg-info/dependency_links.txt
@@ -11,6 +14,16 @@ ota_cli.egg-info/entry_points.txt
 ota_cli.egg-info/requires.txt
 ota_cli.egg-info/top_level.txt
 ota_cli/commands/__init__.py
+ota_cli/commands/assignments_cmd.py
 ota_cli/commands/auth_cmd.py
+ota_cli/commands/chip_types_cmd.py
 ota_cli/commands/config_cmd.py
+ota_cli/commands/devices_cmd.py
+ota_cli/commands/firmware_cmd.py
+ota_cli/commands/groups_cmd.py
+ota_cli/commands/history_cmd.py
+ota_cli/commands/pairing_cmd.py
 tests/test_client_and_cli.py
+tests/test_stage29_commands.py
+tests/test_stage30_commands.py
+tests/test_stage32_signing.py

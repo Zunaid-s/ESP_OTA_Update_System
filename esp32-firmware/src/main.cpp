@@ -53,11 +53,24 @@ static unsigned long lastServerCheckMs = 0;
 static unsigned long lastMqttStatusMs = 0;
 static unsigned long lastBootCheckAttemptMs = 0;
 static unsigned long lastPairingAttemptMs = 0;
+static unsigned long lastLedToggleMs = 0;
+static bool ledState = false;
 static bool initialChecksDone = false;
 static bool wasMqttConnected = false;
 static bool bootUpdateCheckDone = false;
 static bool pairingMode = false;
 static bool pairingStopped = false;
+
+static void updateStatusLed() {
+#if LED_BLINK_INTERVAL_MS > 0
+    unsigned long now = millis();
+    if ((now - lastLedToggleMs) >= LED_BLINK_INTERVAL_MS) {
+        lastLedToggleMs = now;
+        ledState = !ledState;
+        digitalWrite(LED_BUILTIN_PIN, ledState ? HIGH : LOW);
+    }
+#endif
+}
 
 static bool hasPendingUpdateNotification = false;
 static bool otaInProgress = false;
@@ -153,12 +166,20 @@ void setup() {
 
     Serial.println();
     Serial.println("========================================");
-    Serial.println("ESP32 OTA Client - Stage 24");
-    Serial.printf("Board:   %s\n", BOARD_NAME);
-    Serial.printf("Version: %s\n", FIRMWARE_VERSION);
-    Serial.printf("Server:  %s\n", SERVER_BASE_URL);
+    Serial.println("ESP32 OTA Client - Stage 31");
+    Serial.printf("Board:     %s\n", BOARD_NAME);
+    Serial.printf("Version:   %s\n", FIRMWARE_VERSION);
+    Serial.printf("Server:    %s\n", SERVER_BASE_URL);
+    Serial.printf("LED Blink: %lu ms (GPIO %d)\n",
+                  static_cast<unsigned long>(LED_BLINK_INTERVAL_MS),
+                  LED_BUILTIN_PIN);
     Serial.println("Type 'RESET_CREDS' over Serial to clear stored NVS credentials.");
     Serial.println("========================================");
+
+#if LED_BLINK_INTERVAL_MS > 0
+    pinMode(LED_BUILTIN_PIN, OUTPUT);
+    digitalWrite(LED_BUILTIN_PIN, LOW);
+#endif
 
     loadActiveCredentials();
 
@@ -170,6 +191,7 @@ void setup() {
 }
 
 void loop() {
+    updateStatusLed();
     handleSerialCommands();
     wifiManager.ensureConnected();
 

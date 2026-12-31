@@ -26,6 +26,8 @@ public interface UpdateHistoryRepository extends JpaRepository<UpdateHistory, UU
 
     boolean existsByFirmwareImageId(UUID firmwareImageId);
 
+    boolean existsByDeviceId(UUID deviceId);
+
     long countByFirmwareImageId(UUID firmwareImageId);
 
     long countByUpdateAssignmentId(UUID assignmentId);

@@ -261,6 +261,39 @@ def test_auth_cli_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not get_session_path().exists()
 
 
+def test_relogin_replaces_stale_session_and_csrf_cookies() -> None:
+    save_session(
+        SessionData(
+            base_url="http://localhost:8080",
+            jsessionid="old-expired-session",
+            xsrf_token="old-expired-csrf",
+            username="admin",
+            role="ROLE_ADMIN",
+        )
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/login":
+            assert request.headers.get("cookie") is None
+            return httpx.Response(
+                200,
+                json={"username": "admin", "role": "ROLE_ADMIN", "authenticated": True},
+                headers=[
+                    ("Set-Cookie", "JSESSIONID=new-fresh-session; Path=/; HttpOnly"),
+                    ("Set-Cookie", "XSRF-TOKEN=new-fresh-csrf; Path=/"),
+                ],
+            )
+        return httpx.Response(404)
+
+    with ApiClient(base_url="http://localhost:8080", transport=httpx.MockTransport(handler)) as client:
+        client.login("admin", "secret")
+
+    saved = load_session()
+    assert saved is not None
+    assert saved.jsessionid == "new-fresh-session"
+    assert saved.xsrf_token == "new-fresh-csrf"
+
+
 def test_version_flag() -> None:
     res = runner.invoke(app, ["--version"])
     assert res.exit_code == 0

@@ -5,9 +5,16 @@ import com.juneth.ota_updates_backend.dto.request.UpdateDeviceRequest;
 import com.juneth.ota_updates_backend.entity.ChipType;
 import com.juneth.ota_updates_backend.entity.Device;
 import com.juneth.ota_updates_backend.entity.DeviceGroup;
+import com.juneth.ota_updates_backend.entity.FirmwareImage;
+import com.juneth.ota_updates_backend.entity.UpdateAssignment;
+import com.juneth.ota_updates_backend.entity.UpdateAssignmentTarget;
+import com.juneth.ota_updates_backend.enums.UpdateAssignmentStatus;
 import com.juneth.ota_updates_backend.repository.ChipTypeRepository;
 import com.juneth.ota_updates_backend.repository.DeviceGroupRepository;
 import com.juneth.ota_updates_backend.repository.DeviceRepository;
+import com.juneth.ota_updates_backend.repository.FirmwareImageRepository;
+import com.juneth.ota_updates_backend.repository.UpdateAssignmentRepository;
+import com.juneth.ota_updates_backend.repository.UpdateAssignmentTargetRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +55,15 @@ class DeviceControllerTest {
 
     @Autowired
     private DeviceGroupRepository deviceGroupRepository;
+
+    @Autowired
+    private FirmwareImageRepository firmwareImageRepository;
+
+    @Autowired
+    private UpdateAssignmentRepository updateAssignmentRepository;
+
+    @Autowired
+    private UpdateAssignmentTargetRepository updateAssignmentTargetRepository;
 
     private String randomMac() {
         return String.format("%02X:%02X:%02X:%02X:%02X:%02X",
@@ -363,5 +379,44 @@ class DeviceControllerTest {
                 .andExpect(status().isNoContent());
 
         assertThat(deviceRepository.findById(created.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("DELETE /api/devices/{id} should remove CANCELLED direct assignment and target snapshot when no history exists")
+    void shouldDeleteDeviceWithCancelledAssignmentAndTarget() throws Exception {
+        ChipType chipType = chipTypeRepository.findByName("NodeMCU-32S").orElseThrow();
+        Device created = deviceRepository.save(Device.builder()
+                .name("Cancelled Assignment Device")
+                .macAddress(randomMac().toUpperCase())
+                .apiKey("api-key-" + UUID.randomUUID())
+                .chipType(chipType)
+                .build());
+        FirmwareImage fw = firmwareImageRepository.save(FirmwareImage.builder()
+                .version("test-cancel-" + UUID.randomUUID().toString().substring(0, 8))
+                .chipType(chipType)
+                .fileName("test.bin")
+                .filePath("/tmp/test.bin")
+                .fileSize(100L)
+                .checksum("0".repeat(64))
+                .signature("sig")
+                .isGeneric(false)
+                .build());
+        UpdateAssignment assignment = updateAssignmentRepository.save(UpdateAssignment.builder()
+                .device(created)
+                .firmwareImage(fw)
+                .status(UpdateAssignmentStatus.CANCELLED)
+                .build());
+        updateAssignmentTargetRepository.saveAndFlush(UpdateAssignmentTarget.builder()
+                .updateAssignment(assignment)
+                .device(created)
+                .chipTypeName(chipType.getName())
+                .build());
+
+        mockMvc.perform(delete("/api/devices/{id}", created.getId()).with(csrf()))
+                .andExpect(status().isNoContent());
+
+        assertThat(deviceRepository.findById(created.getId())).isEmpty();
+        assertThat(updateAssignmentRepository.findById(assignment.getId())).isEmpty();
+        assertThat(updateAssignmentTargetRepository.findByUpdateAssignmentId(assignment.getId())).isEmpty();
     }
 }

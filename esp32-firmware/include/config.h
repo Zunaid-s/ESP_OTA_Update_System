@@ -1,8 +1,18 @@
 #pragma once
 
-// Firmware metadata
+// Firmware metadata (overridable via PlatformIO build_flags)
+#ifndef FIRMWARE_VERSION
 #define FIRMWARE_VERSION "0.5.0-stage24"
+#endif
 #define BOARD_NAME "NodeMCU-32S"
+
+// Built-in LED blink configuration (0 disables blinking)
+#ifndef LED_BUILTIN_PIN
+#define LED_BUILTIN_PIN 2
+#endif
+#ifndef LED_BLINK_INTERVAL_MS
+#define LED_BLINK_INTERVAL_MS 0
+#endif
 
 // Serial configuration
 #define SERIAL_BAUD_RATE 115200
