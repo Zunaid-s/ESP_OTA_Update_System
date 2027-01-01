@@ -40,6 +40,7 @@ public class FirmwareService {
             List.of(UpdateAssignmentStatus.PENDING, UpdateAssignmentStatus.IN_PROGRESS);
 
     private final FirmwareStorageService firmwareStorageService;
+    private final FirmwareSignatureService firmwareSignatureService;
     private final FirmwareImageRepository firmwareImageRepository;
     private final ChipTypeRepository chipTypeRepository;
     private final DeviceRepository deviceRepository;
@@ -98,15 +99,18 @@ public class FirmwareService {
             );
         }
 
-        // 9. Calculate SHA-256 checksum
+        // 9. Cryptographically verify ECDSA P-256 + SHA-256 signature (when enabled)
+        firmwareSignatureService.verifySignature(file, request.signature());
+
+        // 10. Calculate SHA-256 checksum
         String checksum = firmwareStorageService.calculateSha256(file);
         log.info("Calculated SHA-256 for '{}': {}", originalFilename, checksum);
 
-        // 9. Store file on local filesystem
+        // 11. Store file on local filesystem
         String storedFileName = UUID.randomUUID() + "_" + originalFilename;
         String savedFilePath = firmwareStorageService.store(file, storedFileName);
 
-        // 10. Persist entity in database
+        // 12. Persist entity in database
         FirmwareImage firmwareImage = firmwareImageMapper.toEntity(
                 request,
                 chipType,

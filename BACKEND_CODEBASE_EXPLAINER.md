@@ -475,6 +475,14 @@ Spring `@Component` beans providing clean, bidirectional transformation between 
   - `removeFromGroup(UUID deviceId, UUID groupId)`: Removes a device from a group (blocks with 400 if not a member).
   - `deleteDevice(UUID)`: **Safety check** — prevents deletion if the device has any active (`PENDING` or `IN_PROGRESS`) update assignments.
 
+### `FirmwareSignatureService.java` *(Stage 32)*
+- **Purpose:** Cryptographically verifies offline-generated ECDSA P-256 (`secp256r1`) + SHA-256 firmware signatures (Base64-encoded ASN.1 DER) during upload before any binary is stored or persisted.
+- **Configuration (`app.signing.*`):**
+  - `verification-enabled` (`OTA_SIGNING_VERIFICATION_ENABLED`, default `true`)
+  - `public-key-path` (`OTA_SIGNING_PUBLIC_KEY_PATH`) — path to SubjectPublicKeyInfo PEM public key
+  - `public-key` (`OTA_SIGNING_PUBLIC_KEY`) — optional inline PEM string
+- **Key Behavior:** Streams `MultipartFile` bytes into `Signature.getInstance("SHA256withECDSA")`, enforces EC P-256 key type, caches the parsed `PublicKey`, and rejects missing keys, non-P-256 keys, invalid Base64, tampered binaries, or wrong-key signatures with `400 Bad Request` (`InvalidOperationException`).
+
 ### `FirmwareStorageService.java`
 - **Purpose:** Physical binary file storage management on the local filesystem.
 - **Key Responsibilities:**

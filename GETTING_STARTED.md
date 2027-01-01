@@ -407,7 +407,7 @@ For every command, option, and example, see [CLI_COMMANDS.md](CLI_COMMANDS.md).
 ## Security Notes (Before Using Outside a Local Lab)
 
 This setup is ready for local development and testing. Before exposing it to the internet or production fleets, plan to complete the hardening stages tracked in [PROJECT_PROGRESS.md](PROJECT_PROGRESS.md):
-- **Stage 32 — Real Cryptographic Signing (RSA/ECDSA):** Currently the backend checks that `signature` is non-blank and the ESP32 matches the header against the MQTT payload + verifies SHA-256.
+- **ECDSA P-256 Signing (Stage 32):** Generate your keypair offline with `ota signing keygen --out-dir ./signing-keys`, copy `signing_public_key.h` to `esp32-firmware/include/`, set `OTA_SIGNING_PUBLIC_KEY_PATH` on the backend, and sign uploads with `--sign-key ./signing-keys/firmware_private.pem`.
 - **Stage 33 — TLS / HTTPS & MQTTS:** Traffic is currently plain HTTP (`:8080`) and MQTT (`:1883`).
 - **Stage 34 — Credentials Cleanup:** Override default admin (`admin`/`admin123`) via `ADMIN_USERNAME`/`ADMIN_PASSWORD` env vars and move local `app.mqtt.username`/`password` in `application.yaml` to environment variables.
 

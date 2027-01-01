@@ -14,12 +14,20 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
+import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -48,13 +56,48 @@ class FirmwareControllerTest {
     private FirmwareImageRepository firmwareImageRepository;
 
     private static final byte[] DUMMY_FIRMWARE_BYTES = "ESP32_FIRMWARE_BINARY_DATA_V1".getBytes();
+    private static final KeyPair TEST_SIGNING_KEYPAIR = generateTestKeyPair();
+    private static final String TEST_PUBLIC_KEY_PEM = toPublicPem(TEST_SIGNING_KEYPAIR);
+
+    @DynamicPropertySource
+    static void registerSigningProperties(DynamicPropertyRegistry registry) {
+        registry.add("app.signing.verification-enabled", () -> "true");
+        registry.add("app.signing.public-key", () -> TEST_PUBLIC_KEY_PEM);
+    }
+
+    private static KeyPair generateTestKeyPair() {
+        try {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+            kpg.initialize(new ECGenParameterSpec("secp256r1"));
+            return kpg.generateKeyPair();
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to generate test ECDSA P-256 keypair", ex);
+        }
+    }
+
+    private static String toPublicPem(KeyPair kp) {
+        String b64 = Base64.getMimeEncoder(64, "\n".getBytes(StandardCharsets.UTF_8))
+                .encodeToString(kp.getPublic().getEncoded());
+        return "-----BEGIN PUBLIC KEY-----\n" + b64 + "\n-----END PUBLIC KEY-----\n";
+    }
+
+    private static String sign(byte[] payload) {
+        try {
+            Signature sig = Signature.getInstance("SHA256withECDSA");
+            sig.initSign(TEST_SIGNING_KEYPAIR.getPrivate());
+            sig.update(payload);
+            return Base64.getEncoder().encodeToString(sig.sign());
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to sign test firmware payload", ex);
+        }
+    }
 
     @Test
     @DisplayName("POST /api/firmware/upload should successfully upload signed firmware binary with form parameters")
     void shouldUploadSignedFirmwareWithFormParams() throws Exception {
         ChipType chipType = chipTypeRepository.findByName("NodeMCU-32S").orElseThrow();
         String version = "v1.0.0-" + UUID.randomUUID().toString().substring(0, 8);
-        String signature = "MEQCIB8Z3s6mK1x2...VALID_ECDSA_SIGNATURE";
+        String signature = sign(DUMMY_FIRMWARE_BYTES);
 
         MockMultipartFile binFile = new MockMultipartFile(
                 "file",
@@ -93,13 +136,14 @@ class FirmwareControllerTest {
     void shouldUploadSignedFirmwareWithJsonMetadataPart() throws Exception {
         ChipType chipType = chipTypeRepository.findByName("ESP32-s3").orElseThrow();
         String version = "v2.1.0-" + UUID.randomUUID().toString().substring(0, 8);
-        String signature = "SIG_SECURE_ECDSA_SHA256_ESP32_S3";
+        byte[] payload = "ANOTHER_FIRMWARE_PAYLOAD_FOR_ESP32_S3".getBytes();
+        String signature = sign(payload);
 
         MockMultipartFile binFile = new MockMultipartFile(
                 "file",
                 "app-update.bin",
                 "application/octet-stream",
-                "ANOTHER_FIRMWARE_PAYLOAD_FOR_ESP32_S3".getBytes()
+                payload
         );
 
         UploadFirmwareMetadataRequest metadata = UploadFirmwareMetadataRequest.builder()
@@ -150,6 +194,30 @@ class FirmwareControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status", is(400)))
                 .andExpect(jsonPath("$.message", containsString("signature is mandatory")));
+    }
+
+    @Test
+    @DisplayName("POST /api/firmware/upload should reject invalid ECDSA P-256 signature")
+    void shouldRejectInvalidEcdsaSignature() throws Exception {
+        ChipType chipType = chipTypeRepository.findByName("NodeMCU-32S").orElseThrow();
+        String version = "v1.0.0-badsig-" + UUID.randomUUID().toString().substring(0, 8);
+        String signatureForOtherBytes = sign("DIFFERENT_FIRMWARE_BYTES".getBytes());
+
+        MockMultipartFile binFile = new MockMultipartFile(
+                "file",
+                "tampered.bin",
+                "application/octet-stream",
+                DUMMY_FIRMWARE_BYTES
+        );
+
+        mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
+                        .file(binFile)
+                        .param("version", version)
+                        .param("chipTypeId", chipType.getId().toString())
+                        .param("signature", signatureForOtherBytes))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status", is(400)))
+                .andExpect(jsonPath("$.message", containsString("Invalid ECDSA P-256 firmware signature")));
     }
 
     @Test
@@ -214,14 +282,15 @@ class FirmwareControllerTest {
                         .file(binFile1)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
-                        .param("signature", "VALID_SIG_1"))
+                        .param("signature", sign(DUMMY_FIRMWARE_BYTES)))
                 .andExpect(status().isCreated());
 
+        byte[] binBytes2 = "ANOTHER_BINARY_CONTENT".getBytes();
         MockMultipartFile binFile2 = new MockMultipartFile(
                 "file",
                 "firmware-2.bin",
                 "application/octet-stream",
-                "ANOTHER_BINARY_CONTENT".getBytes()
+                binBytes2
         );
 
         // Upload second time with same version & chip type
@@ -229,7 +298,7 @@ class FirmwareControllerTest {
                         .file(binFile2)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
-                        .param("signature", "VALID_SIG_2"))
+                        .param("signature", sign(binBytes2)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.status", is(409)))
                 .andExpect(jsonPath("$.message", containsString(version)));
@@ -254,7 +323,7 @@ class FirmwareControllerTest {
                         .file(binFile)
                         .param("version", sharedVersion)
                         .param("chipTypeId", nodeMcu.getId().toString())
-                        .param("signature", "SIG_NODEMCU"))
+                        .param("signature", sign(DUMMY_FIRMWARE_BYTES)))
                 .andExpect(status().isCreated());
 
         // Upload for ESP32-C3 with the same version
@@ -262,7 +331,7 @@ class FirmwareControllerTest {
                         .file(binFile)
                         .param("version", sharedVersion)
                         .param("chipTypeId", esp32C3.getId().toString())
-                        .param("signature", "SIG_ESP32C3"))
+                        .param("signature", sign(DUMMY_FIRMWARE_BYTES)))
                 .andExpect(status().isCreated());
     }
 
@@ -294,18 +363,19 @@ class FirmwareControllerTest {
         ChipType chipType = chipTypeRepository.findByName("NodeMCU-32S").orElseThrow();
         String version = "v1.2.3-" + UUID.randomUUID().toString().substring(0, 8);
 
+        byte[] lookupBytes = "LOOKUP_TEST_BYTES".getBytes();
         MockMultipartFile binFile = new MockMultipartFile(
                 "file",
                 "lookup-test.bin",
                 "application/octet-stream",
-                "LOOKUP_TEST_BYTES".getBytes()
+                lookupBytes
         );
 
         String responseStr = mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
-                        .param("signature", "SIG_LOOKUP"))
+                        .param("signature", sign(lookupBytes)))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
 
@@ -349,7 +419,7 @@ class FirmwareControllerTest {
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
-                        .param("signature", "SIG_LIST_TEST"))
+                        .param("signature", sign(DUMMY_FIRMWARE_BYTES)))
                 .andExpect(status().isCreated());
 
         mockMvc.perform(get("/api/firmware")
@@ -376,7 +446,7 @@ class FirmwareControllerTest {
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
-                        .param("signature", "SIG_C3_FILTER"))
+                        .param("signature", sign(DUMMY_FIRMWARE_BYTES)))
                 .andExpect(status().isCreated());
 
         mockMvc.perform(get("/api/firmware/by-chip-type/{chipTypeId}", chipType.getId())
@@ -415,7 +485,7 @@ class FirmwareControllerTest {
                         .file(binFile)
                         .param("version", uniqueVersion)
                         .param("chipTypeId", chipType.getId().toString())
-                        .param("signature", "SIG_VER_TEST"))
+                        .param("signature", sign(DUMMY_FIRMWARE_BYTES)))
                 .andExpect(status().isCreated());
 
         mockMvc.perform(get("/api/firmware/by-version/{version}", uniqueVersion)
@@ -442,7 +512,7 @@ class FirmwareControllerTest {
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
-                        .param("signature", "SIG_ORIGINAL")
+                        .param("signature", sign(DUMMY_FIRMWARE_BYTES))
                         .param("isGeneric", "false")
                         .param("description", "Original description"))
                 .andExpect(status().isCreated())
@@ -474,18 +544,19 @@ class FirmwareControllerTest {
         ChipType chipType = chipTypeRepository.findByName("NodeMCU-32S").orElseThrow();
         String version = "v7.0.0-" + UUID.randomUUID().toString().substring(0, 8);
 
+        byte[] deleteBytes = "DELETE_ME_BINARY_DATA".getBytes();
         MockMultipartFile binFile = new MockMultipartFile(
                 "file",
                 "delete-test.bin",
                 "application/octet-stream",
-                "DELETE_ME_BINARY_DATA".getBytes()
+                deleteBytes
         );
 
         String responseStr = mockMvc.perform(multipart("/api/firmware/upload").with(csrf())
                         .file(binFile)
                         .param("version", version)
                         .param("chipTypeId", chipType.getId().toString())
-                        .param("signature", "SIG_DELETE_TEST"))
+                        .param("signature", sign(deleteBytes)))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
 

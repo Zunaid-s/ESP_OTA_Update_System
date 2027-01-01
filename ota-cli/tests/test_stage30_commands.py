@@ -211,8 +211,8 @@ def test_firmware_upload_validation_and_crud(tmp_path: Path, monkeypatch: pytest
     assert runner.invoke(app, ["firmware", "upload", str(tmp_path / "missing.bin"), "-v", "1.0.0", "--chip-type", CHIP_ID, "-s", "sig"]).exit_code == 1
     assert runner.invoke(app, ["firmware", "upload", str(bad_file), "-v", "1.0.0", "--chip-type", CHIP_ID, "-s", "sig"]).exit_code == 1
     assert runner.invoke(app, ["firmware", "upload", str(bin_file), "-v", "1.0.0", "--chip-type", CHIP_ID, "-s", "   "]).exit_code == 1
-    # Missing --signature option rejected by Typer
-    assert runner.invoke(app, ["firmware", "upload", str(bin_file), "-v", "1.0.0", "--chip-type", CHIP_ID]).exit_code == 2
+    # Missing both --signature and --sign-key rejected
+    assert runner.invoke(app, ["firmware", "upload", str(bin_file), "-v", "1.0.0", "--chip-type", CHIP_ID]).exit_code == 1
 
     upload_res = runner.invoke(
         app,

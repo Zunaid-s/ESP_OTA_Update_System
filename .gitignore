@@ -4,3 +4,6 @@ instructions.md
 scripts
 .idea
 /mosquitto/config/passwd
+signing-keys/
+*_private.pem
+*.key

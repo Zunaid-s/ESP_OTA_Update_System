@@ -1,0 +1,16 @@
+#pragma once
+
+// ECDSA P-256 (secp256r1) public key in SubjectPublicKeyInfo PEM format.
+// Generate a matching private/public keypair offline with:
+//   ota signing keygen --out-dir ./signing-keys
+// Keep the private key strictly offline; copy ONLY the public key PEM here
+// as include/signing_public_key.h (gitignored).
+//
+// Alternatively, generate with OpenSSL:
+//   openssl ecparam -name prime256v1 -genkey -noout -out firmware_private.pem
+//   openssl ec -in firmware_private.pem -pubout -out firmware_public.pem
+
+#define SIGNING_PUBLIC_KEY_PEM \
+    "-----BEGIN PUBLIC KEY-----\n" \
+    "REPLACE_WITH_YOUR_ECDSA_P256_PUBLIC_KEY_PEM\n" \
+    "-----END PUBLIC KEY-----\n"

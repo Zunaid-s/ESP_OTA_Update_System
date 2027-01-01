@@ -62,7 +62,8 @@ To invoke `ota` directly without the `.venv/bin/` prefix, activate the environme
 | `ota groups` | Manage logical and auto-created board device groups | `/api/device-groups` |
 | `ota devices` | Register, inspect, update, group, and delete ESP32 devices | `/api/devices` |
 | `ota pairing` | Initiate, poll, list, and cancel short-lived pairing sessions | `/api/pairing` |
-| `ota firmware` | Upload signed `.bin` firmware and manage metadata | `/api/firmware` |
+| `ota firmware` | Upload signed `.bin` firmware (or sign locally with `--sign-key`) and manage metadata | `/api/firmware` |
+| `ota signing` | Generate offline ECDSA P-256 keys and sign/verify firmware locally | *(local only)* |
 | `ota assignments` | Schedule, inspect, and cancel device/group OTA rollouts | `/api/update-assignments` |
 | `ota history` | Inspect update audit logs, rollout outcomes, retries, and settlement | `/api/update-history` |
 
@@ -291,18 +292,20 @@ Manages short-lived 8-character uppercase alphanumeric pairing sessions (`/api/p
 Uploads signed `.bin` firmware images and manages metadata (`/api/firmware`).
 
 ### `ota firmware upload <file>`
-- **Purpose:** Upload a signed `.bin` firmware binary via `multipart/form-data` (`POST /api/firmware/upload`). Validates locally that `<file>` exists, is a regular file, ends with `.bin`, and `--signature` is non-blank before uploading.
+- **Purpose:** Upload a signed `.bin` firmware binary via `multipart/form-data` (`POST /api/firmware/upload`). Validates locally that `<file>` exists, is a regular file, and ends with `.bin` before uploading. Requires **exactly one** of `--signature` or `--sign-key`.
 - **Arguments:** `<file>` — Path to the `.bin` binary.
 - **Options:**
   - `--version`, `-v <text>` *(required)* — Firmware version (e.g., `1.2.0`).
   - `--chip-type <name-or-uuid>` *(required)* — Target chip type name or UUID.
-  - `--signature`, `-s <text>` *(required)* — Mandatory firmware signature.
+  - `--signature`, `-s <text>` — Pre-computed Base64-encoded ECDSA P-256 DER signature (mutually exclusive with `--sign-key`).
+  - `--sign-key`, `-k <path>` — Path to local ECDSA P-256 private key PEM to sign offline before uploading (private key never leaves your machine).
   - `--description`, `-d <text>` — Optional release notes.
   - `--generic` — Mark image as generic for the chip type.
   - `--json`, `--url`
 - **Example:**
   ```bash
-  ota firmware upload ./firmware.bin --version 1.2.0 --chip-type NodeMCU-32S --signature <sig> --description "Bug fixes"
+  ota firmware upload ./firmware.bin --version 1.2.0 --chip-type NodeMCU-32S --sign-key ./signing-keys/firmware_private.pem --description "Signed release"
+  ota firmware upload ./firmware.bin --version 1.2.0 --chip-type NodeMCU-32S --signature <base64-der-sig>
   ```
 
 ### `ota firmware list`
@@ -399,5 +402,42 @@ Inspects update progression logs, per-device rollout outcomes, and recovery acti
 
 ---
 
+## 10. `ota signing` — Offline ECDSA P-256 Firmware Signing
+
+All signing commands run strictly locally/offline — private keys never leave your machine and are never sent to the backend.
+
+### `ota signing keygen`
+- **Purpose:** Generate an ECDSA P-256 (`secp256r1`) keypair (`<prefix>_private.pem` with mode `0600`, `<prefix>_public.pem`, and optionally `signing_public_key.h` for `esp32-firmware/include/`).
+- **Options:**
+  - `--out-dir`, `-o <dir>` — Output directory (default: `./signing-keys`).
+  - `--prefix <text>` — Filename prefix for PEM files (default: `firmware`).
+  - `--header / --no-header` — Also emit `signing_public_key.h` (default: `--header`).
+  - `--force` — Overwrite existing key files.
+- **Example:**
+  ```bash
+  ota signing keygen --out-dir ./signing-keys
+  ```
+
+### `ota signing sign <file>`
+- **Purpose:** Sign a `.bin` firmware file with ECDSA P-256 + SHA-256 locally and print the single-line Base64 ASN.1 DER signature (pipe-friendly).
+- **Arguments:** `<file>` — Path to the firmware binary.
+- **Options:** `--key`, `-k <private.pem>` *(required)*
+- **Example:**
+  ```bash
+  SIG=$(ota signing sign ./firmware.bin --key ./signing-keys/firmware_private.pem)
+  ```
+
+### `ota signing verify <file>`
+- **Purpose:** Verify a firmware file's Base64 ECDSA P-256 signature locally against a public key PEM. Exits `0` on valid, `1` on invalid.
+- **Arguments:** `<file>` — Path to the firmware binary.
+- **Options:** `--signature`/`-s <base64>` *(required)*, `--public-key`/`-p <public.pem>` *(required)*
+- **Example:**
+  ```bash
+  ota signing verify ./firmware.bin --signature "$SIG" --public-key ./signing-keys/firmware_public.pem
+  ```
+
+---
+
 ## Changelog
+- **2026-12-31:** Added `ota signing {keygen,sign,verify}` for offline ECDSA P-256 + SHA-256 signing and added `--sign-key` (mutually exclusive with `--signature`) to `ota firmware upload` (Stage 32).
 - **2026-12-29:** Initial reference covering all 9 command groups implemented across Stages 28–30 (`config`, `auth`, `chip-types`, `groups`, `devices`, `pairing`, `firmware`, `assignments`, `history`).

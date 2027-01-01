@@ -18,6 +18,7 @@ from ota_cli.output import (
     print_kv_table,
 )
 from ota_cli.resolvers import resolve_chip_type_id
+from ota_cli.signing import sign_file_ecdsa_p256
 
 app = typer.Typer(help="Upload and manage ESP32 firmware images.", no_args_is_help=True)
 
@@ -46,7 +47,18 @@ def upload_firmware(
     file: Path = typer.Argument(..., help="Path to the signed .bin firmware file"),
     version: str = typer.Option(..., "--version", "-v", help="Firmware version (e.g. 1.2.0)"),
     chip_type: str = typer.Option(..., "--chip-type", help="Chip type UUID or name (e.g. NodeMCU-32S)"),
-    signature: str = typer.Option(..., "--signature", "-s", help="Mandatory firmware signature"),
+    signature: Optional[str] = typer.Option(
+        None,
+        "--signature",
+        "-s",
+        help="Pre-computed Base64 ECDSA P-256 signature (mutually exclusive with --sign-key)",
+    ),
+    sign_key: Optional[Path] = typer.Option(
+        None,
+        "--sign-key",
+        "-k",
+        help="Path to local ECDSA P-256 private key PEM to sign offline before uploading",
+    ),
     description: Optional[str] = typer.Option(None, "--description", "-d", help="Optional release notes"),
     generic: bool = typer.Option(False, "--generic", help="Mark image as generic for the chip type"),
     json_output: bool = typer.Option(False, "--json", help="Print raw JSON output"),
@@ -59,9 +71,22 @@ def upload_firmware(
     if file.suffix.lower() != ".bin":
         console.print(f"[red]Error:[/red] Firmware file must have a .bin extension (got '{file.name}').")
         raise typer.Exit(code=1)
-    if not signature.strip():
-        console.print("[red]Error:[/red] --signature must not be blank.")
+    if bool(signature is not None) == bool(sign_key is not None):
+        console.print("[red]Error:[/red] Provide exactly one of --signature or --sign-key.")
         raise typer.Exit(code=1)
+
+    if sign_key is not None:
+        try:
+            effective_signature = sign_file_ecdsa_p256(file, sign_key)
+        except (FileNotFoundError, OSError, ValueError) as exc:
+            console.print(f"[red]Error:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+    else:
+        assert signature is not None
+        if not signature.strip():
+            console.print("[red]Error:[/red] --signature must not be blank.")
+            raise typer.Exit(code=1)
+        effective_signature = signature.strip()
 
     try:
         with ApiClient(base_url=url) as client:
@@ -69,7 +94,7 @@ def upload_firmware(
             form_data: dict[str, object] = {
                 "version": version,
                 "chipTypeId": chip_type_id,
-                "signature": signature.strip(),
+                "signature": effective_signature,
                 "isGeneric": "true" if generic else "false",
             }
             if description is not None:

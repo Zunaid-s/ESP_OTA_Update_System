@@ -7,6 +7,7 @@
 #include <WiFi.h>
 #include <esp_ota_ops.h>
 #include "config.h"
+#include "signature_verifier.h"
 
 namespace {
 constexpr const char* NVS_KEY_PENDING = "pending";
@@ -314,7 +315,18 @@ bool OtaUpdater::performUpdate(const UpdateNotification& notification, bool aban
         return false;
     }
 
-    Serial.printf("[OTA] Downloaded %u bytes; SHA-256 verified (%s)\n",
+    // 5b. Cryptographically verify ECDSA P-256 signature over the computed SHA-256 digest
+    uint8_t digestBytes[32];
+    sha256.getBytes(digestBytes);
+    String sigError;
+    if (!SignatureVerifier::verifySha256Base64(digestBytes, headerSignature, sigError)) {
+        Update.abort();
+        Serial.printf("[OTA] %s\n", sigError.c_str());
+        publishStep(notification, "FAILED", sigError.c_str());
+        return false;
+    }
+
+    Serial.printf("[OTA] Downloaded %u bytes; SHA-256 and ECDSA P-256 signature verified (%s)\n",
                   static_cast<unsigned int>(totalWritten), computedChecksum.c_str());
 
     // 6. Report DOWNLOADED

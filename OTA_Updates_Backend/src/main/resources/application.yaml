@@ -57,6 +57,8 @@ app:
     admin-username: ${ADMIN_USERNAME:admin}
     admin-password: ${ADMIN_PASSWORD:admin123}
   signing:
-    key-env-var: OTA_SIGNING_KEY
+    verification-enabled: ${OTA_SIGNING_VERIFICATION_ENABLED:true}
+    public-key-path: ${OTA_SIGNING_PUBLIC_KEY_PATH:}
+    public-key: ${OTA_SIGNING_PUBLIC_KEY:}
 #  seeder:
 #    enabled: true
